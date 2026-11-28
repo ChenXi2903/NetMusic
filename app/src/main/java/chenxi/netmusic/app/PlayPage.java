@@ -1,0 +1,620 @@
+package chenxi.netmusic.app;
+
+import android.app.AlertDialog;
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.AdapterView;
+import android.widget.CheckBox;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ListView;
+import android.widget.PopupWindow;
+import android.widget.SeekBar;
+import android.widget.TextView;
+
+import java.util.List;
+
+/** Playback tab: vinyl, title, progress, transport controls. */
+public class PlayPage extends LinearLayout implements Pl.Listener {
+
+    private final Main host;
+    private final VinylView vinyl;
+    private final TextView chip;
+    private final TextView title;
+    private final TextView artist;
+    private final ImageView heart;
+    private final ImageView playPause;
+    private final ImageView modeIcon;
+    private final SeekBar seek;
+    private final TextView posText;
+    private final TextView restText;
+
+    private boolean dragging;
+
+    public PlayPage(Main host) {
+        super(host);
+        this.host = host;
+        setOrientation(VERTICAL);
+        setBackgroundColor(Ui.BG);
+        Ui.pad(this, 16, 8, 16, 4);
+
+        // ---- top row
+        LinearLayout top = new LinearLayout(host);
+        top.setOrientation(HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(46)));
+
+        chip = Ui.text(host, "未选择歌单", 16, Ui.TEXT);
+        chip.setBackground(Ui.round(Ui.CARD, 16));
+        Ui.pad(chip, 18, 10, 18, 10);
+        chip.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showPlaylistChooser(v);
+            }
+        });
+        top.addView(chip);
+
+        View spacer = new View(host);
+        top.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+
+        ImageView timer = Ui.tapIcon(host, R.drawable.ic_clock, Ui.ICON_MD, Ui.DIM);
+        timer.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showSleepDialog();
+            }
+        });
+        top.addView(timer);
+        addView(top);
+
+        // ---- vinyl
+        FrameLayout vinylHolder = new FrameLayout(host);
+        LinearLayout.LayoutParams vhp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        vinylHolder.setLayoutParams(vhp);
+        vinylHolder.setMinimumHeight(Ui.dp(220));
+        vinyl = new VinylView(host);
+        int side = Math.min(Ui.screenWidth() - Ui.dp(72), Ui.dp(360));
+        FrameLayout.LayoutParams vlp = new FrameLayout.LayoutParams(side, side, Gravity.CENTER);
+        vinylHolder.addView(vinyl, vlp);
+        addView(vinylHolder);
+
+        // ---- title + heart
+        LinearLayout titleRow = new LinearLayout(host);
+        titleRow.setOrientation(HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER);
+        titleRow.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(56)));
+
+        title = Ui.bold(host, "还没有播放中的歌曲", 20, Ui.TEXT);
+        title.setSingleLine(true);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        // Cap the width so a long title can never push the heart off the row (and out of reach).
+        title.setMaxWidth(Math.max(Ui.dp(120), Ui.screenWidth() - Ui.dp(140)));
+        titleRow.addView(title, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        heart = Ui.tapIcon(host, R.drawable.ic_heart, Ui.ICON_SM, Ui.DIM);
+        heart.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                toggleLike();
+            }
+        });
+        heart.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override
+            public boolean onLongClick(View v) {
+                pickPlaylistToAdd();
+                return true;
+            }
+        });
+        titleRow.addView(heart);
+        addView(titleRow);
+
+        artist = Ui.text(host, "None", 15, Ui.DIM);
+        artist.setGravity(Gravity.CENTER);
+        artist.setSingleLine(true);
+        addView(artist, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(24)));
+
+        // ---- seek
+        seek = new SeekBar(host);
+        seek.setMax(1000);
+        seek.setPadding(0, Ui.dp(12), 0, 0);
+        if (android.os.Build.VERSION.SDK_INT >= 21) {
+            seek.setProgressTintList(android.content.res.ColorStateList.valueOf(Ui.ACCENT));
+            seek.setThumbTintList(android.content.res.ColorStateList.valueOf(0xFFFFFFFF));
+        }
+        seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
+                if (fromUser) updateTimeTexts(progress);
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar sb) {
+                dragging = true;
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar sb) {
+                dragging = false;
+                long dur = Pl.get().duration();
+                Pl.get().seek(dur * sb.getProgress() / 1000);
+            }
+        });
+        addView(seek, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(40)));
+
+        LinearLayout timeRow = new LinearLayout(host);
+        timeRow.setOrientation(HORIZONTAL);
+        posText = Ui.text(host, "0:00/0:00", 13, Ui.DIM);
+        restText = Ui.text(host, "-0:00", 13, Ui.DIM);
+        restText.setGravity(Gravity.END);
+        timeRow.addView(posText, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        timeRow.addView(restText, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        addView(timeRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(20)));
+
+        // ---- transport: [left cell 1fr][play 76dp][right cell 1fr], positions never drift
+        LinearLayout controls = new LinearLayout(host);
+        controls.setOrientation(HORIZONTAL);
+        controls.setGravity(Gravity.CENTER_VERTICAL);
+        controls.setPadding(0, Ui.dp(10), 0, Ui.dp(6));
+        controls.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(96)));
+
+        LinearLayout left = new LinearLayout(host);
+        left.setOrientation(HORIZONTAL);
+        left.setGravity(Gravity.CENTER_VERTICAL);
+        controls.addView(left, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+
+        modeIcon = Ui.tapIcon(host, R.drawable.ic_repeat, Ui.ICON_LG, Ui.DIM);
+        modeIcon.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                cycleMode();
+            }
+        });
+        left.addView(modeIcon, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        ImageView prev = Ui.tapIcon(host, R.drawable.ic_prev, Ui.ICON_XL, Ui.TEXT);
+        prev.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                Pl.get().prev();
+            }
+        });
+        LinearLayout.LayoutParams prevLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        prevLp.leftMargin = Ui.dp(6);
+        left.addView(prev, prevLp);
+
+        FrameLayout ppBox = new FrameLayout(host);
+        playPause = Ui.icon(host, R.drawable.ic_play, Ui.PLAY, 0xFFFFFFFF);
+        GradientDrawable circle = new GradientDrawable();
+        circle.setShape(GradientDrawable.OVAL);
+        circle.setColor(Ui.ACCENT);
+        ppBox.setBackground(circle);
+        FrameLayout.LayoutParams pip = new FrameLayout.LayoutParams(
+                Ui.dp(Ui.PLAY), Ui.dp(Ui.PLAY), Gravity.CENTER);
+        ppBox.addView(playPause, pip);
+        ppBox.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (Pl.get().current() == null) startFirst();
+                else Pl.get().toggle();
+                syncPlayIcon();
+            }
+        });
+        controls.addView(ppBox, new LinearLayout.LayoutParams(Ui.dp(76), Ui.dp(76)));
+
+        LinearLayout right = new LinearLayout(host);
+        right.setOrientation(HORIZONTAL);
+        right.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+        controls.addView(right, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+
+        ImageView next = Ui.tapIcon(host, R.drawable.ic_next, Ui.ICON_XL, Ui.TEXT);
+        next.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                Pl.get().next();
+            }
+        });
+        right.addView(next);
+
+        ImageView listIcon = Ui.tapIcon(host, R.drawable.ic_list, Ui.ICON_LG, Ui.DIM);
+        listIcon.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showQueue(v);
+            }
+        });
+        LinearLayout.LayoutParams listLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        listLp.leftMargin = Ui.dp(6);
+        right.addView(listIcon, listLp);
+
+        addView(controls);
+
+        Pl.get().addListener(this);
+        refresh();
+    }
+
+    /** Nothing playing yet: start the imported playlist, or say why we cannot. */
+    private void startFirst() {
+        Playlist imported = Lib.get(host).imported();
+        if (imported != null && imported.count() > 0) {
+            Pl.get().playFrom(imported, 0);
+        } else {
+            Ui.toast(host, "先去歌单里导入一些歌曲");
+        }
+    }
+
+    private LinearLayout.LayoutParams spread() {
+        return new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+    }
+
+    // ------------------------------------------------------------------ refresh
+
+    public void refresh() {
+        Pl pl = Pl.get();
+        Song s = pl.current();
+        String plName = pl.playlistName();
+        chip.setText(plName == null ? "选择歌单" : plName);
+        if (s == null) {
+            title.setText("还没有播放中的歌曲");
+            artist.setText("点下面去歌单里挑一首");
+            heart.setImageResource(R.drawable.ic_heart);
+            heart.setColorFilter(Ui.DIM);
+            heart.setVisibility(View.INVISIBLE);
+            vinyl.setArt(null);
+            vinyl.setSpinning(false);
+            playPause.setTag(R.drawable.ic_play);
+            playPause.setImageResource(R.drawable.ic_play);
+            posText.setText("0:00/0:00");
+            restText.setText("-0:00");
+            seek.setProgress(0);
+            updateModeIcon();
+            return;
+        }
+        title.setText(s.displayTitle());
+        artist.setText(s.displayArtist());
+        Bitmap art = Meta.load(s.cover, 480);
+        vinyl.setArt(art);
+        vinyl.setSpinning(pl.isPlaying());
+        int wantIcon = pl.isPlaying() ? R.drawable.ic_pause : R.drawable.ic_play;
+        playPause.setTag(wantIcon);
+        playPause.setImageResource(wantIcon);
+        boolean liked = Lib.get(host).isLiked(s);
+        heart.setVisibility(View.VISIBLE);
+        heart.setImageResource(liked ? R.drawable.ic_heart_fill : R.drawable.ic_heart);
+        heart.setColorFilter(liked ? Ui.ACCENT : Ui.DIM);
+        updateProgress();
+        updateModeIcon();
+    }
+
+    private void updateModeIcon() {
+        int m = Pl.get().mode();
+        if (m == Pl.MODE_SINGLE) modeIcon.setImageResource(R.drawable.ic_repeat_one);
+        else if (m == Pl.MODE_SHUFFLE) modeIcon.setImageResource(R.drawable.ic_shuffle);
+        else modeIcon.setImageResource(R.drawable.ic_repeat);
+        modeIcon.setColorFilter(Ui.DIM);
+    }
+
+    private void updateProgress() {
+        Pl pl = Pl.get();
+        long dur = pl.duration();
+        long pos = pl.position();
+        if (dur > 0) {
+            int progress = (int) (1000L * pos / dur);
+            if (!dragging) seek.setProgress(progress);
+            updateTimeTexts(progress);
+        }
+    }
+
+    private void updateTimeTexts(int progress) {
+        long dur = Pl.get().duration();
+        long pos = dur * progress / 1000L;
+        posText.setText(Ui.time(pos) + "/" + Ui.time(dur));
+        restText.setText("-" + Ui.time(Math.max(0, dur - pos)));
+    }
+
+    private void cycleMode() {
+        int m = Pl.get().mode();
+        int next = m == Pl.MODE_LIST ? Pl.MODE_SINGLE : (m == Pl.MODE_SINGLE ? Pl.MODE_SHUFFLE : Pl.MODE_LIST);
+        Pl.get().setMode(next);
+        updateModeIcon();
+        String label = next == Pl.MODE_SINGLE ? "单曲循环" : (next == Pl.MODE_SHUFFLE ? "随机播放" : "列表循环");
+        host.toast(label);
+    }
+
+    // ------------------------------------------------------------------ Pl.Listener
+
+    @Override
+    public void onSong(Song song) {
+        refresh();
+    }
+
+    @Override
+    public void onState() {
+        refresh();
+    }
+
+    @Override
+    public void onProgress() {
+        updateProgress();
+        syncPlayIcon();
+    }
+
+    /** Keeps the transport icon in sync with the real player state, not just with refresh(). */
+    private void syncPlayIcon() {
+        boolean playing = Pl.get().isPlaying();
+        int want = playing ? R.drawable.ic_pause : R.drawable.ic_play;
+        if (playPause.getTag() == null || !playPause.getTag().equals(want)) {
+            playPause.setTag(want);
+            playPause.setImageResource(want);
+            vinyl.setSpinning(playing);
+        }
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        // Main rebuilds the tab content by removing every view, which detaches this page and
+        // drops the listener. Without re-registering here the progress ticker would keep running
+        // inside Pl while this page never hears about it again.
+        Pl.get().removeListener(this);
+        Pl.get().addListener(this);
+        refresh();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        Pl.get().removeListener(this);
+        super.onDetachedFromWindow();
+    }
+
+    // ------------------------------------------------------------------ popups
+
+    private void showPlaylistChooser(View anchor) {
+        final List<Playlist> all = Lib.get(host).playlists();
+        LinearLayout panel = Sheets.panel(host);
+        TextView head = Ui.bold(host, "选择歌单", 14, Ui.TEXT);
+        Ui.pad(head, 16, 14, 16, 8);
+        panel.addView(head);
+        ListView lv = new ListView(host);
+        lv.setDivider(null);
+        lv.setAdapter(new android.widget.BaseAdapter() {
+            @Override
+            public int getCount() { return all.size(); }
+
+            @Override
+            public Object getItem(int position) { return all.get(position); }
+
+            @Override
+            public long getItemId(int position) { return position; }
+
+            @Override
+            public View getView(int position, View convertView, ViewGroup parent) {
+                TextView t = (TextView) convertView;
+                if (t == null) {
+                    t = Ui.text(host, "", 14, Ui.TEXT);
+                    Ui.pad(t, 18, 12, 18, 12);
+                }
+                Playlist p = all.get(position);
+                t.setText(p.name + "   ·  " + p.count() + " 首");
+                t.setTextColor(p.key.equals(Pl.get().playlistKey()) ? Ui.ACCENT : Ui.TEXT);
+                return t;
+            }
+        });
+        lv.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            @Override
+            public void onItemClick(AdapterView<?> a, View v, int position, long id) {
+                Playlist p = all.get(position);
+                Pl.get().switchContext(p);
+                refresh();
+                dismissAll(v);
+            }
+        });
+        panel.addView(lv, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        int w = (int) (Ui.screenWidth() * 0.68f);
+        int h = (int) (Ui.screenHeight() * 0.42f);
+        final PopupWindow pw = new PopupWindow(panel, w, h, true);
+        pw.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        pw.setOutsideTouchable(true);
+        pw.setElevation(Ui.dp(10));
+        pw.showAsDropDown(anchor, 0, Ui.dp(6));
+    }
+
+    private void dismissAll(View v) {
+        View p = v;
+        while (p != null) {
+            if (p.getParent() instanceof PopupWindow) { ((PopupWindow) p.getParent()).dismiss(); }
+            if (!(p.getParent() instanceof View)) break;
+            p = (View) p.getParent();
+        }
+    }
+
+    private void showQueue(View anchor) {
+        final List<Song> queue = Pl.get().queue();
+        LinearLayout panel = Sheets.panel(host);
+        TextView head = Ui.bold(host, "播放列表 · " + queue.size() + " 首", 14, Ui.TEXT);
+        Ui.pad(head, 18, 14, 18, 10);
+        panel.addView(head);
+        ListView lv = new ListView(host);
+        lv.setDivider(null);
+        final Song cur = Pl.get().current();
+        lv.setAdapter(new android.widget.BaseAdapter() {
+            @Override
+            public int getCount() { return queue.size(); }
+
+            @Override
+            public Object getItem(int position) { return queue.get(position); }
+
+            @Override
+            public long getItemId(int position) { return position; }
+
+            @Override
+            public View getView(int position, View convertView, ViewGroup parent) {
+                TextView t = (TextView) convertView;
+                if (t == null) {
+                    t = Ui.text(host, "", 14, Ui.TEXT);
+                    Ui.pad(t, 18, 11, 18, 11);
+                }
+                Song s = queue.get(position);
+                t.setText((position + 1) + ".  " + s.displayTitle() + "  ·  " + s.displayArtist());
+                t.setTextColor(cur != null && cur.rel.equals(s.rel) ? Ui.ACCENT : Ui.TEXT);
+                return t;
+            }
+        });
+        lv.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            @Override
+            public void onItemClick(AdapterView<?> a, View v, int position, long id) {
+                Pl.get().playFrom(Lib.get(host).byKey(Pl.get().playlistKey()), position);
+                refresh();
+            }
+        });
+        panel.addView(lv, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        int h = (int) (Ui.screenHeight() * 0.55f);
+        final PopupWindow pw = new PopupWindow(panel, Ui.screenWidth(), h, true);
+        pw.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        pw.setOutsideTouchable(true);
+        pw.setElevation(Ui.dp(12));
+        pw.showAtLocation(anchor, Gravity.BOTTOM, 0, Ui.dp(62));
+    }
+
+    // ------------------------------------------------------------------ like / add
+
+    private void toggleLike() {
+        Song s = Pl.get().current();
+        Logs.b("heart tap: song=" + (s == null ? "null" : s.file.getName()));
+        if (s == null) {
+            host.toast("先播放一首歌再红心");
+            return;
+        }
+        Lib lib = Lib.get(host);
+        String err;
+        boolean wasLiked = lib.isLiked(s);
+        if (wasLiked) err = lib.unlike(s);
+        else err = lib.like(s);
+        Logs.b("heart " + (wasLiked ? "unlike" : "like") + " -> " + (err == null ? "ok" : err));
+        if (err != null) host.toast(err);
+        refresh();
+        host.refreshAll();
+    }
+
+    private void pickPlaylistToAdd() {
+        final Song s = Pl.get().current();
+        if (s == null) return;
+        final List<Playlist> all = Lib.get(host).playlists();
+        String[] names = new String[all.size()];
+        for (int i = 0; i < all.size(); i++) names[i] = all.get(i).name;
+        Sheets.choice(host, "加入歌单", names, new Sheets.OnIndex() {
+            @Override
+            public void on(int index) {
+                Playlist p = all.get(index);
+                String err = Lib.get(host).addSongTo(p, s);
+                host.toast(err == null ? "已加入「" + p.name + "」" : err);
+                refresh();
+                host.refreshAll();
+            }
+        });
+    }
+
+    // ------------------------------------------------------------------ sleep timer
+
+    private void showSleepDialog() {
+        final Context c = host;
+        LinearLayout box = new LinearLayout(c);
+        box.setOrientation(LinearLayout.VERTICAL);
+        Ui.pad(box, 20);
+
+        final int[] minutes = { 1, 2, 5, 10, 15, 30, 60 };
+        final int[] picked = { 0 };
+        LinearLayout chips = new LinearLayout(c);
+        chips.setOrientation(LinearLayout.HORIZONTAL);
+        final int[] ids = new int[minutes.length];
+        box.addView(Ui.text(c, "定时关闭", 15, Ui.TEXT));
+        LinearLayout row = new LinearLayout(c);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(0, Ui.dp(12), 0, Ui.dp(10));
+        for (int i = 0; i < minutes.length; i++) {
+            final int m = minutes[i];
+            final TextView t = Ui.text(c, m + " 分", 12, Ui.TEXT);
+            t.setBackground(Ui.round(Ui.CARD2, 12));
+            Ui.pad(t, 8, 6, 8, 6);
+            t.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    for (int k = 0; k < ids.length; k++) ids[k] = 0;
+                    picked[0] = m;
+                    t.setBackground(Ui.round(Ui.ACCENT, 12));
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.rightMargin = Ui.dp(6);
+            row.addView(t, lp);
+        }
+        box.addView(row);
+
+        final CheckBox afterTrack = new CheckBox(c);
+        afterTrack.setText("仅播放完当前歌曲后停止");
+        afterTrack.setTextColor(Ui.TEXT);
+        final CheckBox finishFirst = new CheckBox(c);
+        finishFirst.setText("时间结束后，播放完当前歌曲再停止");
+        finishFirst.setTextColor(Ui.TEXT);
+        final CheckBox exitApp = new CheckBox(c);
+        exitApp.setText("停止后直接退出本应用");
+        exitApp.setTextColor(Ui.TEXT);
+        box.addView(afterTrack);
+        box.addView(finishFirst);
+        box.addView(exitApp);
+
+        new AlertDialog.Builder(c, android.R.style.Theme_Material_Dialog_Alert)
+                .setView(box)
+                .setPositiveButton("开始计时", new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface d, int w) {
+                        if (afterTrack.isChecked()) {
+                            Pl.get().setSleepAfterTrack(true, exitApp.isChecked());
+                        } else if (picked[0] > 0) {
+                            Pl.get().setSleepMinutes(picked[0], finishFirst.isChecked(), exitApp.isChecked());
+                        } else {
+                            host.toast("先选一个时长");
+                            return;
+                        }
+                        host.toast("已设定时关闭");
+                        refresh();
+                    }
+                })
+                .setNeutralButton("取消定时", new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface d, int w) {
+                        Pl.get().clearSleepTimer();
+                        refresh();
+                    }
+                })
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+}

@@ -1,0 +1,7 @@
+# build output and local signing material must never be committed
+build/
+keys/
+*.jks
+*.keystore
+keystore.properties
+*.idsig

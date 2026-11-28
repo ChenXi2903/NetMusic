@@ -1,0 +1,546 @@
+package chenxi.netmusic.app;
+
+import android.media.AudioAttributes;
+import android.media.MediaPlayer;
+import android.os.Handler;
+import android.os.Looper;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Random;
+
+/** Playback engine: queue, three play modes, "play next" stack, sleep timer. */
+public final class Pl {
+
+    public static final int MODE_SINGLE = 0;
+    public static final int MODE_LIST = 1;
+    public static final int MODE_SHUFFLE = 2;
+
+    public interface Listener {
+        void onSong(Song song);
+
+        void onState();
+
+        void onProgress();
+    }
+
+    private static Pl inst;
+
+    public static Pl get() {
+        if (inst == null) inst = new Pl();
+        return inst;
+    }
+
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final List<Listener> listeners = new ArrayList<>();
+    private final List<Song> queue = new ArrayList<>();
+    private final List<Song> nextUp = new ArrayList<>();
+    private final Random rnd = new Random();
+    private MediaPlayer mp;
+    private int index = -1;
+    private int mode = MODE_LIST;
+    private String playlistKey;
+    private String playlistName;
+    private boolean prepared;
+    private int prepareToken;
+    private boolean playing;
+    private Song current;
+    private Playlist pending;
+
+    // sleep timer
+    private long sleepDeadline;
+    private boolean sleepAfterTrack;
+    private boolean sleepFinishCurrent;
+    private boolean sleepExitApp;
+    private boolean stopPending;
+    public Runnable exitHook;
+
+    /**
+     * Progress heartbeat. It keeps running while a track is loaded (not only while the internal
+     * playing flag is set) so the seek bar and the time labels follow the real player state even
+     * after a pause/resume or a silent prepare failure on one track.
+     */
+    private final Runnable ticker = new Runnable() {
+        @Override
+        public void run() {
+            fireProgress();
+            if (mp != null && (prepared || playing)) ui.postDelayed(this, 400);
+        }
+    };
+
+    private Pl() { }
+
+    // ------------------------------------------------------------------ listeners
+
+    public void addListener(Listener l) {
+        if (l != null && !listeners.contains(l)) listeners.add(l);
+    }
+
+    public void removeListener(Listener l) {
+        listeners.remove(l);
+    }
+
+    private void fireSong() {
+        List<Listener> copy = new ArrayList<>(listeners);
+        for (Listener l : copy) l.onSong(current);
+    }
+
+    private void fireState() {
+        List<Listener> copy = new ArrayList<>(listeners);
+        for (Listener l : copy) l.onState();
+    }
+
+    private void fireProgress() {
+        List<Listener> copy = new ArrayList<>(listeners);
+        for (Listener l : copy) l.onProgress();
+    }
+
+    // ------------------------------------------------------------------ state
+
+    public Song current() { return current; }
+
+    /**
+     * True state of the transport. Asking MediaPlayer directly keeps the icon and the ticker honest
+     * even if an internal flag was missed (e.g. after a silent prepare failure on one track).
+     */
+    public boolean isPlaying() {
+        try {
+            if (mp != null && prepared && mp.isPlaying()) return true;
+        } catch (Exception ignored) { }
+        return playing;
+    }
+
+    public int mode() { return mode; }
+
+    public void setMode(int m) {
+        mode = m;
+        Paths.prefs().edit().putInt("mode", m).apply();
+        fireState();
+    }
+
+    public void loadMode() {
+        mode = Paths.prefs().getInt("mode", MODE_LIST);
+    }
+
+    public long position() {
+        try {
+            if (mp != null && prepared) return mp.getCurrentPosition();
+        } catch (Exception ignored) { }
+        return 0;
+    }
+
+    public long duration() {
+        try {
+            if (mp != null && prepared) return mp.getDuration();
+        } catch (Exception ignored) { }
+        return current == null ? 0 : current.durationMs;
+    }
+
+    public String playlistKey() { return playlistKey; }
+
+    public String playlistName() { return playlistName; }
+
+    public List<Song> queue() { return new ArrayList<>(queue); }
+
+    // ------------------------------------------------------------------ controls
+
+    public void playFrom(Playlist p, int startIndex) {
+        if (p == null) return;
+        List<Song> songs = p.ordered();
+        if (songs.isEmpty()) return;
+        if (startIndex < 0) startIndex = 0;
+        if (startIndex >= songs.size()) startIndex = songs.size() - 1;
+        queue.clear();
+        queue.addAll(songs);
+        playlistKey = p.key;
+        playlistName = p.name;
+        nextUp.clear();
+        startAt(startIndex, true);
+    }
+
+    public void playSingle(Song s, Playlist context) {
+        if (s == null) return;
+        if (context != null) {
+            playFrom(context, context.ordered().indexOf(s));
+            return;
+        }
+        queue.clear();
+        queue.add(s);
+        playlistName = null;
+        playlistKey = null;
+        startAt(0, true);
+    }
+
+    /** Load the queue and prepare the first track, but stay paused (used on first launch). */
+    public void primePaused(Playlist p, int startIndex) {
+        if (p == null) return;
+        List<Song> songs = p.ordered();
+        if (songs.isEmpty()) return;
+        queue.clear();
+        queue.addAll(songs);
+        playlistKey = p.key;
+        playlistName = p.name;
+        nextUp.clear();
+        int i = startIndex;
+        if (i < 0 || i >= queue.size()) i = 0;
+        startAt(i, false);
+    }
+
+    private void startAt(int i) {
+        startAt(i, true);
+    }
+
+    private void startAt(int i, boolean autoStart) {
+        if (queue.isEmpty()) return;
+        if (i < 0) i = 0;
+        if (i >= queue.size()) i = 0;
+        index = i;
+        current = queue.get(i);
+        prepared = false;
+        releasePlayer();
+        try {
+            MediaPlayer p = new MediaPlayer();
+            p.setAudioAttributes(new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build());
+            p.setDataSource(current.file.getAbsolutePath());
+            p.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
+                @Override
+                public void onCompletion(MediaPlayer m) {
+                    onTrackEnded();
+                }
+            });
+            p.setOnErrorListener(new MediaPlayer.OnErrorListener() {
+                @Override
+                public boolean onError(MediaPlayer m, int what, int extra) {
+                    Logs.b("play: error what=" + what + " extra=" + extra + " "
+                            + (current == null ? "?" : current.file.getName()));
+                    try {
+                        android.content.Context c = App.get();
+                        if (c != null) {
+                            android.widget.Toast.makeText(c,
+                                    "这个文件解不开：" + (current == null ? "?" : current.file.getName()),
+                                    android.widget.Toast.LENGTH_SHORT).show();
+                        }
+                    } catch (Throwable ignored) { }
+                    playing = false;
+                    fireState();
+                    ui.postDelayed(new Runnable() {
+                        @Override
+                        public void run() {
+                            next();
+                        }
+                    }, 600);
+                    return true;
+                }
+            });
+            mp = p;
+            playing = false;
+            final boolean startNow = autoStart;
+            final int token = ++prepareToken;
+            p.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
+                @Override
+                public void onPrepared(MediaPlayer m) {
+                    if (token != prepareToken) {
+                        try { m.release(); } catch (Exception ignored) { }
+                        return;
+                    }
+                    prepared = true;
+                    if (startNow) {
+                        try {
+                            m.start();
+                            playing = true;
+                            PlayService.ensure(Pl.this);
+                            resumeTicker();
+                        } catch (Exception e) {
+                            playing = false;
+                        }
+                    }
+                    fireSong();
+                    fireState();
+                }
+            });
+            p.prepareAsync();
+        } catch (Exception e) {
+            Logs.e("play: prepare " + (current == null ? "?" : current.file.getName()), e);
+            playing = false;
+            prepared = false;
+            releasePlayer();
+            // A missing file (deleted while the queue was alive) must not blank the page: drop the
+            // broken entry and move on, as long as something playable is left.
+            if (current != null && (current.file == null || !current.file.exists()) && queue.size() > 1) {
+                queue.remove(index);
+                if (index >= queue.size()) index = 0;
+                startAt(index, autoStart);
+                return;
+            }
+            current = null;
+        }
+        fireSong();
+        fireState();
+        ui.removeCallbacks(ticker);
+        ui.post(ticker);
+    }
+
+    /**
+     * Restarts the progress ticker. {@link #startAt} posts it before the asynchronous prepare has
+     * completed, so the ticker stops itself when it sees playing == false; whoever flips playing to
+     * true later must post it again, otherwise the seek bar never advances.
+     */
+    private void resumeTicker() {
+        ui.removeCallbacks(ticker);
+        ui.post(ticker);
+    }
+
+    public void toggle() {
+        if (mp == null) {
+            if (current != null) startAt(index);
+            return;
+        }
+        try {
+            if (mp.isPlaying()) {
+                mp.pause();
+                playing = false;
+            } else {
+                mp.start();
+                playing = true;
+                PlayService.ensure(this);
+                resumeTicker();
+            }
+        } catch (Exception ignored) { }
+        fireState();
+    }
+
+    public void next() {
+        if (!nextUp.isEmpty()) {
+            Song s = nextUp.remove(0);
+            queue.add(index + 1, s);
+            startAt(index + 1);
+            return;
+        }
+        if (queue.isEmpty()) return;
+        if (currentGone()) {
+            // The song being played was deleted from disk. Do not turn the page into "no music":
+            // drop it from the queue and continue with whatever now sits at the current slot.
+            pruneMissing();
+            if (queue.isEmpty()) {
+                keepOrClear();
+                return;
+            }
+            startAt(Math.min(index, queue.size() - 1));
+            return;
+        }
+        int next;
+        if (mode == MODE_SHUFFLE && queue.size() > 1) {
+            do { next = rnd.nextInt(queue.size()); } while (next == index);
+        } else {
+            next = index + 1;
+            if (next >= queue.size()) next = 0;
+        }
+        startAt(next);
+    }
+
+    public void prev() {
+        if (queue.isEmpty()) return;
+        if (currentGone()) {
+            // Same as next(): the current entry is a dangling reference, just move forward.
+            pruneMissing();
+            if (queue.isEmpty()) {
+                keepOrClear();
+                return;
+            }
+            startAt(Math.min(index, queue.size() - 1));
+            return;
+        }
+        if (mode == MODE_SHUFFLE && queue.size() > 1) {
+            int prev;
+            do { prev = rnd.nextInt(queue.size()); } while (prev == index);
+            startAt(prev);
+            return;
+        }
+        int prev = index - 1;
+        if (prev < 0) prev = queue.size() - 1;
+        startAt(prev);
+    }
+
+    /** True when the song currently loaded no longer exists on disk (deleted while playing). */
+    private boolean currentGone() {
+        return current != null && (current.file == null || !current.file.exists());
+    }
+
+    /**
+     * Called when the queue ran empty after pruning dangling entries. If a track is still being
+     * decoded from an open descriptor we keep it on screen (the user asked to never fall back to
+     * the "no music" page just because the file vanished); otherwise the page clears as usual.
+     */
+    private void keepOrClear() {
+        if (mp != null && prepared) {
+            fireSong();
+            fireState();
+            return;
+        }
+        current = null;
+        fireSong();
+        fireState();
+    }
+
+    /**
+     * Removes queue entries whose file disappeared, keeping {@link #index} pointing at the same
+     * logical song. A file can vanish because the user deleted it from a playlist while the
+     * player kept its descriptor open.
+     */
+    private void pruneMissing() {
+        for (int k = queue.size() - 1; k >= 0; k--) {
+            Song s = queue.get(k);
+            if (s != null && s.file != null && s.file.exists()) continue;
+            queue.remove(k);
+            if (k < index) index--;
+        }
+        if (index < 0) index = 0;
+        if (index >= queue.size()) index = Math.max(0, queue.size() - 1);
+        for (int k = nextUp.size() - 1; k >= 0; k--) {
+            Song s = nextUp.get(k);
+            if (s == null || s.file == null || !s.file.exists()) nextUp.remove(k);
+        }
+    }
+
+    public void seek(long ms) {
+        try {
+            if (mp != null && prepared) mp.seekTo((int) Math.max(0, ms));
+        } catch (Exception ignored) { }
+        fireProgress();
+    }
+
+    public void queueNext(Song s) {
+        if (s == null) return;
+        nextUp.add(s);
+        fireState();
+    }
+
+    public void stop() {
+        playing = false;
+        releasePlayer();
+        prepared = false;
+        ui.removeCallbacks(ticker);
+        PlayService.shutdown();
+        fireState();
+    }
+
+    private void releasePlayer() {
+        try {
+            if (mp != null) {
+                mp.reset();
+                mp.release();
+            }
+        } catch (Exception ignored) { }
+        mp = null;
+    }
+
+    public void switchContext(Playlist p) {
+        if (p == null) return;
+        if (current == null || queue.isEmpty()) {
+            playFrom(p, 0);
+            return;
+        }
+        List<Song> songs = p.ordered();
+        for (int i = 0; i < songs.size(); i++) {
+            if (songs.get(i).rel.equals(current.rel)) {
+                queue.clear();
+                queue.addAll(songs);
+                index = i;
+                playlistKey = p.key;
+                playlistName = p.name;
+                pending = null;
+                fireState();
+                return;
+            }
+        }
+        // Current song is not part of that playlist: switch once it finishes.
+        pending = p;
+        fireState();
+    }
+
+    public String pendingPlaylistName() {
+        return pending == null ? null : pending.name;
+    }
+
+    private void onTrackEnded() {
+        if (sleepAfterTrack || stopPending) {
+            stopPending = false;
+            playing = false;
+            releasePlayer();
+            fireState();
+            if (sleepExitApp && exitHook != null) exitHook.run();
+            return;
+        }
+        if (pending != null) {
+            Playlist p = pending;
+            pending = null;
+            playFrom(p, 0);
+            return;
+        }
+        if (!nextUp.isEmpty()) {
+            Song s = nextUp.remove(0);
+            queue.add(index + 1, s);
+            startAt(index + 1);
+            return;
+        }
+        if (mode == MODE_SINGLE) {
+            startAt(index);
+            return;
+        }
+        next();
+    }
+
+    // ------------------------------------------------------------------ sleep timer
+
+    public boolean hasSleepTimer() { return sleepAfterTrack || sleepDeadline > 0; }
+
+    public long sleepRemaining() {
+        if (sleepDeadline <= 0) return 0;
+        return Math.max(0, sleepDeadline - System.currentTimeMillis());
+    }
+
+    public void setSleepAfterTrack(boolean finishCurrent, boolean exitApp) {
+        clearSleepTimer();
+        sleepAfterTrack = true;
+        sleepFinishCurrent = finishCurrent;
+        sleepExitApp = exitApp;
+        fireState();
+    }
+
+    public void setSleepMinutes(int minutes, boolean finishCurrent, boolean exitApp) {
+        clearSleepTimer();
+        sleepDeadline = System.currentTimeMillis() + minutes * 60_000L;
+        sleepFinishCurrent = finishCurrent;
+        sleepExitApp = exitApp;
+        ui.removeCallbacks(sleepRunnable);
+        ui.postDelayed(sleepRunnable, minutes * 60_000L);
+        fireState();
+    }
+
+    public void clearSleepTimer() {
+        ui.removeCallbacks(sleepRunnable);
+        sleepDeadline = 0;
+        sleepAfterTrack = false;
+        sleepFinishCurrent = false;
+        sleepExitApp = false;
+        stopPending = false;
+        fireState();
+    }
+
+    private final Runnable sleepRunnable = new Runnable() {
+        @Override
+        public void run() {
+            sleepDeadline = 0;
+            if (sleepFinishCurrent) {
+                stopPending = true;
+                fireState();
+            } else {
+                stop();
+                if (sleepExitApp && exitHook != null) exitHook.run();
+            }
+        }
+    };
+}

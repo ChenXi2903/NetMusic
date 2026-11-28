@@ -1,0 +1,302 @@
+package chenxi.netmusic.app;
+
+import android.Manifest;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.os.Build;
+import android.os.Bundle;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+
+/** Single activity host: bottom tab bar + the three pages. */
+public class Main extends android.app.Activity {
+
+    static final int TAB_PLAY = 0;
+    private static final int TAB_LIST = 1;
+    private static final int TAB_SET = 2;
+
+    private Lib lib;
+    private FrameLayout content;
+    private LinearLayout bar;
+    private final ImageView[] tabIcons = new ImageView[3];
+    private final TextView[] tabLabels = new TextView[3];
+
+    private PlayPage playPage;
+    private ListPage listPage;
+    private SetPage setPage;
+    private int tab = TAB_PLAY;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        lib = Lib.get(this);
+        lib.addWatcher(libWatcher);
+        Pl.get().loadMode();
+        Pl.get().exitHook = new Runnable() {
+            @Override
+            public void run() {
+                finish();
+                System.exit(0);
+            }
+        };
+        buildShell();
+        showTab(TAB_PLAY);
+        lib.scanAsync(new Lib.ScanListener() {
+            @Override
+            public void onScanTick() {
+                primeIfIdle();
+                refreshAll();
+            }
+
+            @Override
+            public void onScanDone() {
+                primeIfIdle();
+                refreshAll();
+            }
+        });
+        askNotifications();
+    }
+
+    private void askNotifications() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                try {
+                    requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, 11);
+                } catch (Exception ignored) { }
+            }
+        }
+    }
+
+    private void buildShell() {
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(Ui.BG);
+
+        content = new FrameLayout(this);
+        FrameLayout.LayoutParams cp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        cp.bottomMargin = Ui.dp(72);
+        root.addView(content, cp);
+
+        bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER);
+        bar.setBackgroundColor(0xFF101216);
+        FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(72), Gravity.BOTTOM);
+        root.addView(bar, bp);
+
+        String[] names = { "播放", "歌单", "设置" };
+        int[] icons = { R.drawable.ic_music, R.drawable.ic_list, R.drawable.ic_settings };
+        for (int i = 0; i < 3; i++) {
+            final int idx = i;
+            LinearLayout item = new LinearLayout(this);
+            item.setOrientation(LinearLayout.VERTICAL);
+            item.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+            ImageView ic = Ui.icon(this, icons[i], Ui.ICON_MD, Ui.DIM);
+            TextView tv = Ui.text(this, names[i], 12, Ui.DIM);
+            tv.setGravity(Gravity.CENTER);
+            tv.setPadding(0, Ui.dp(4), 0, 0);
+            item.addView(ic);
+            item.addView(tv);
+            item.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    showTab(idx);
+                }
+            });
+            tabIcons[i] = ic;
+            tabLabels[i] = tv;
+            bar.addView(item, ip);
+        }
+
+        setContentView(root);
+    }
+
+    void showTab(int which) {
+        tab = which;
+        content.removeAllViews();
+        if (which == TAB_PLAY) {
+            if (playPage == null) playPage = new PlayPage(this);
+            content.addView(playPage, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            playPage.refresh();
+        } else if (which == TAB_LIST) {
+            if (listPage == null) listPage = new ListPage(this);
+            content.addView(listPage, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            listPage.refresh();
+        } else {
+            if (setPage == null) setPage = new SetPage(this);
+            content.addView(setPage, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            setPage.refresh();
+        }
+        for (int i = 0; i < 3; i++) {
+            int color = i == which ? Ui.ACCENT : Ui.DIM;
+            tabIcons[i].setColorFilter(color);
+            tabLabels[i].setTextColor(color);
+        }
+    }
+
+    /** First launch: park a random song on the deck, paused, so the page is never empty-looking. */
+    private void primeIfIdle() {
+        if (Pl.get().current() != null) return;
+        Playlist target = null;
+        Playlist imported = lib.imported();
+        if (imported != null && imported.count() > 0) {
+            target = imported;
+        } else {
+            // Songs usually live in user playlists, not in the default one; walking the list
+            // keeps the deck filled instead of leaving it dead on a fresh install.
+            for (Playlist p : lib.playlists()) {
+                if (p != null && !p.isSystem() && p.count() > 0) {
+                    target = p;
+                    break;
+                }
+            }
+        }
+        if (target == null) return;
+        int n = target.count();
+        int pick = (int) (Math.random() * n);
+        Pl.get().primePaused(target, pick);
+    }
+
+    void refreshAll() {
+        if (playPage != null) playPage.refresh();
+        if (listPage != null) listPage.refresh();
+    }
+
+    void openDetail(Playlist p, String highlightRel) {
+        Intent i = new Intent(this, Detail.class);
+        i.putExtra("key", p.key);
+        if (highlightRel != null) i.putExtra("rel", highlightRel);
+        startActivity(i);
+    }
+
+    void openSearch() {
+        startActivity(new Intent(this, SearchAct.class));
+    }
+
+    void openHelp() {
+        startActivity(new Intent(this, HelpAct.class));
+    }
+
+    /** Keeps the visible lists in sync when a song is added without a full rescan. */
+    private final Runnable libWatcher = new Runnable() {
+        @Override
+        public void run() {
+            try {
+                primeIfIdle();
+                refreshAll();
+            } catch (Exception e) {
+                Logs.e("watcher", e);
+            }
+        }
+    };
+
+    private static final int REQ_PLAYLIST_COVER = 7001;
+    private String coverTargetKey;
+
+    void pickPlaylistCover(Playlist p) {
+        coverTargetKey = p.key;
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("image/*");
+        try {
+            startActivityForResult(i, REQ_PLAYLIST_COVER);
+        } catch (Exception e) {
+            toast("系统不支持图片选择");
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (res != RESULT_OK || data == null) return;
+        if (req == REQ_PLAYLIST_COVER && coverTargetKey != null && data.getData() != null) {
+            final String key = coverTargetKey;
+            final android.net.Uri uri = data.getData();
+            toast("正在处理封面…");
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    boolean ok = false;
+                    try {
+                        java.io.InputStream in = getContentResolver().openInputStream(uri);
+                        android.graphics.Bitmap bmp = android.graphics.BitmapFactory.decodeStream(in);
+                        if (in != null) in.close();
+                        if (bmp != null) {
+                            ok = Meta.saveSquare(bmp, lib.coverFileFor(key), Meta.COVER_MAX);
+                            bmp.recycle();
+                        }
+                    } catch (Exception e) {
+                        Logs.e("cover", e);
+                    }
+                    final boolean done = ok;
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            toast(done ? "封面已更新" : "封面保存失败");
+                            if (done) refreshAll();
+                        }
+                    });
+                }
+            }, "cover").start();
+            return;
+        }
+        // Everything else (folder pick / file pick) belongs to the import flow.
+        if (setPage != null && req == setPage.importRequestCode()) {
+            setPage.onImportZip(data.getData());
+            return;
+        }
+        ImportFlow.handle(this, req, res, data);
+    }
+
+    void rescan(final Runnable after) {
+        lib.scanAsync(new Lib.ScanListener() {
+            @Override
+            public void onScanTick() {
+                refreshAll();
+            }
+
+            @Override
+            public void onScanDone() {
+                refreshAll();
+                if (after != null) after.run();
+            }
+        });
+    }
+
+    void toast(String s) {
+        Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
+    }
+
+    /** Detail hands control back here after a tap so the player page shows up immediately. */
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        int want = getIntent().getIntExtra("tab", -1);
+        if (want == TAB_PLAY || want == TAB_LIST || want == TAB_SET) showTab(want);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        refreshAll();
+    }
+
+    @Override
+    protected void onDestroy() {
+        lib.removeWatcher(libWatcher);
+        super.onDestroy();
+    }
+}
