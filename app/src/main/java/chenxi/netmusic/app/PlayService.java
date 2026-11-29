@@ -30,6 +30,11 @@ public class PlayService extends Service {
 
     private MediaSession session;
 
+    /** Cover of {@link #artSong}, kept only while that song is the one the system shows. */
+    private android.graphics.Bitmap artBitmap;
+    private java.io.File artSong;
+    private boolean artLoading;
+
     /** Playback events that change what the system shows; progress ticks are too noisy to forward. */
     private final Pl.Listener listener = new Pl.Listener() {
         @Override
@@ -181,6 +186,16 @@ public class PlayService extends Service {
                     .putString(MediaMetadata.METADATA_KEY_ARTIST, s.displayArtist())
                     .putString(MediaMetadata.METADATA_KEY_ALBUM, p.playlistName());
             if (dur > 0) mb.putLong(MediaMetadata.METADATA_KEY_DURATION, dur);
+
+            // The system pulls artwork from the session metadata, so the cover has to be reported
+            // here — reading it in our own UI is not enough for the notification or the lockscreen.
+            boolean haveArt = artSong != null && artSong.equals(s.file);
+            if (!haveArt && !artLoading) loadArt(s.file);
+            if (haveArt && artBitmap != null) {
+                mb.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, artBitmap);
+                mb.putBitmap(MediaMetadata.METADATA_KEY_ART, artBitmap);
+                mb.putBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON, artBitmap);
+            }
             session.setMetadata(mb.build());
         }
 
@@ -192,6 +207,24 @@ public class PlayService extends Service {
                 Logs.b("service: notify failed (" + e.getClass().getSimpleName() + ")");
             }
         }
+    }
+
+    /**
+     * Loads the cover of {@code audio} off the main thread, then republishes the metadata with it.
+     * A null result is remembered too, so a song without artwork is not retried on every tick.
+     */
+    private void loadArt(final java.io.File audio) {
+        artLoading = true;
+        Art.loadAsync(audio, 512, new Art.Callback() {
+            @Override
+            public void onArt(java.io.File who, android.graphics.Bitmap bitmap) {
+                artLoading = false;
+                if (who == null) return;
+                artSong = who;
+                artBitmap = bitmap;
+                sync();
+            }
+        });
     }
 
     private void createChannel() {
@@ -231,6 +264,9 @@ public class PlayService extends Service {
                 .setOngoing(playing)
                 .setOnlyAlertOnce(true)
                 .setShowWhen(false);
+
+        // The large icon is what the collapsed notification and the lockscreen draw as the cover.
+        if (artSong != null && artBitmap != null) b.setLargeIcon(artBitmap);
 
         // System media icons: always present, correctly themed and invisible-icon-proof, unlike a
         // null icon which leaves the action buttons blank while staying clickable.
