@@ -11,8 +11,6 @@ public final class Song {
     public String title;
     public String artist;
     public long durationMs;
-    /** Absolute path of the cached cover jpg, or null. */
-    public String cover;
     public long size;
     public long mtime;
     /** True while the tag data still has to be read from the file. */

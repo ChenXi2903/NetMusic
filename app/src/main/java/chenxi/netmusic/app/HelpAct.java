@@ -57,11 +57,14 @@ public class HelpAct extends Activity {
                     + "QQ 音乐的 qmc 系列目前没有可靠的解密方式，这类文件会被跳过，不会生成噪音文件。\n"
                     + "设置里可以再加一个自定义扩展名，最多 6 位英文或数字。",
             "七、给极客的说明",
-            "歌单目录结构：/data/data/chenxi.netmusic.app/files/playlists/<目录名>/，"
+            "歌单目录结构：/data/data/chenxi.netmusic.app/files/playlists/<目录名>/。\n"
+                    + "音频文件只存一份，统一放在 playlists/app_song_list/；其他歌单和红心歌单里放的是"
+                    + "同名的 .nmink 指针文件（一行 JSON，rel 字段指向音频），删指针不会删歌。\n"
                     + "目录里直接放音频文件就是散歌，子目录会显示为歌曲簇。\n"
                     + "元数据缓存在 files/cache/meta.json，按 路径+大小+修改时间 命中，缓存失效可以重新扫描。\n"
-                    + "顺序保存在 files/cache/order.json，封面在 files/cache/covers/ 与 plcovers/。\n"
-                    + "红心歌单里的文件是符号链接（不支持时退化成复制）。\n"
+                    + "顺序保存在 files/cache/order.json；歌单封面（用户自选）在 files/cache/plcovers/。\n"
+                    + "歌曲封面不额外存文件，每次直接从音频容器里的 FLAC PICTURE 块 / ID3 APIC 帧读，"
+                    + "内存里用 LruCache 缓存，退出即释放。\n"
                     + "定时关闭、播放模式记在 SharedPreferences。\n"
                     + "所有界面都是自绘 View，没有任何第三方库，APK 体积很小。",
     };

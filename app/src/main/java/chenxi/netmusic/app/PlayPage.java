@@ -19,6 +19,7 @@ import android.widget.PopupWindow;
 import android.widget.SeekBar;
 import android.widget.TextView;
 
+import java.io.File;
 import java.util.List;
 
 /** Playback tab: vinyl, title, progress, transport controls. */
@@ -294,8 +295,7 @@ public class PlayPage extends LinearLayout implements Pl.Listener {
         }
         title.setText(s.displayTitle());
         artist.setText(s.displayArtist());
-        Bitmap art = Meta.load(s.cover, 480);
-        vinyl.setArt(art);
+        loadArt(s);
         vinyl.setSpinning(pl.isPlaying());
         int wantIcon = pl.isPlaying() ? R.drawable.ic_pause : R.drawable.ic_play;
         playPause.setTag(wantIcon);
@@ -306,6 +306,18 @@ public class PlayPage extends LinearLayout implements Pl.Listener {
         heart.setColorFilter(liked ? Ui.ACCENT : Ui.DIM);
         updateProgress();
         updateModeIcon();
+    }
+
+    /** Decodes the disc artwork off the main thread; a late result for another song is dropped. */
+    private void loadArt(final Song want) {
+        Art.loadAsync(want.file, 480, new Art.Callback() {
+            @Override
+            public void onArt(File audio, Bitmap bitmap) {
+                Song now = Pl.get().current();
+                if (now == null || audio == null || !audio.equals(want.file)) return;
+                vinyl.setArt(bitmap);
+            }
+        });
     }
 
     private void updateModeIcon() {

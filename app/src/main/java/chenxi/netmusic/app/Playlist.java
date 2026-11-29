@@ -14,7 +14,10 @@ public final class Playlist {
     public final List<Song> songs = new ArrayList<>();
     public final List<Cluster> clusters = new ArrayList<>();
     public long totalMs;
+    /** User-chosen playlist cover file, or null to use {@link #coverSong}. */
     public String cover;
+    /** Newest song of this playlist; its embedded artwork is the default cover. */
+    public Song coverSong;
 
     public Playlist(String key) {
         this.key = key;

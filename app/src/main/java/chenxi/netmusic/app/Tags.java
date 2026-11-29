@@ -3,13 +3,18 @@ package chenxi.netmusic.app;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.RandomAccessFile;
-import java.nio.charset.Charset;
+import java.io.UnsupportedEncodingException;
 
-/** Minimal ID3v2.3 writer used when the user renames a song or edits its artist. */
+/**
+ * Minimal ID3v2.3 writer: title, artist and the embedded cover (APIC frame).
+ *
+ * <p>The picture lives inside the mp3 itself — that is where every other player looks for it, so
+ * the app never keeps a second copy on disk.</p>
+ */
 public final class Tags {
 
-    private static final Charset ASCII = Charset.forName("US-ASCII");
-    private static final Charset UTF16 = Charset.forName("UTF-16LE");
+    private static final java.nio.charset.Charset ASCII = java.nio.charset.Charset.forName("US-ASCII");
+    private static final java.nio.charset.Charset UTF16 = java.nio.charset.Charset.forName("UTF-16LE");
 
     private Tags() { }
 
@@ -17,8 +22,16 @@ public final class Tags {
         return "mp3".equals(Paths.extOf(f.getName()));
     }
 
-    /** Rewrites the whole ID3v2 tag of an mp3 with the given title / artist (null keeps nothing). */
+    /** Rewrites title / artist only, keeping no picture. */
     public static boolean write(File f, String title, String artist) {
+        return writeFull(f, title, artist, null, null);
+    }
+
+    /**
+     * Rewrites the whole ID3v2 tag with the given fields. {@code art} == null drops the picture;
+     * pass the current bytes to keep it.
+     */
+    public static boolean writeFull(File f, String title, String artist, byte[] art, String mime) {
         if (!canWrite(f)) return false;
         File tmp = new File(f.getParentFile(), f.getName() + ".tagtmp");
         RandomAccessFile raf = null;
@@ -33,7 +46,7 @@ public final class Tags {
                         | ((head[8] & 0x7F) << 7) | (head[9] & 0x7F);
                 audioStart = 10 + size + (head[5] == 1 ? 10 : 0);
             }
-            byte[] tag = tag(title, artist);
+            byte[] tag = tag(title, artist, art, mime);
             out = new FileOutputStream(tmp);
             out.write(tag);
             raf.seek(audioStart);
@@ -48,6 +61,7 @@ public final class Tags {
             if (f.delete() && tmp.renameTo(f)) return true;
             return false;
         } catch (Exception e) {
+            Logs.e("tags: write " + f.getName(), e);
             return false;
         } finally {
             try { if (out != null) out.close(); } catch (Exception ignored) { }
@@ -56,10 +70,11 @@ public final class Tags {
         }
     }
 
-    private static byte[] tag(String title, String artist) {
+    private static byte[] tag(String title, String artist, byte[] art, String mime) {
         byte[] t = frame("TIT2", title);
         byte[] a = frame("TPE1", artist);
-        int size = t.length + a.length;
+        byte[] p = art == null || art.length == 0 ? new byte[0] : apic(art, mime);
+        int size = t.length + a.length + p.length;
         byte[] out = new byte[10 + size];
         out[0] = 'I'; out[1] = 'D'; out[2] = '3';
         out[3] = 3; out[4] = 0; out[5] = 0;
@@ -67,8 +82,10 @@ public final class Tags {
         out[7] = (byte) ((size >> 14) & 0x7F);
         out[8] = (byte) ((size >> 7) & 0x7F);
         out[9] = (byte) (size & 0x7F);
-        System.arraycopy(t, 0, out, 10, t.length);
-        System.arraycopy(a, 0, out, 10 + t.length, a.length);
+        int at = 10;
+        System.arraycopy(t, 0, out, at, t.length); at += t.length;
+        System.arraycopy(a, 0, out, at, a.length); at += a.length;
+        System.arraycopy(p, 0, out, at, p.length);
         return out;
     }
 
@@ -89,6 +106,34 @@ public final class Tags {
         f[11] = (byte) 0xFF;
         f[12] = (byte) 0xFE;
         System.arraycopy(text, 0, f, 13, text.length);
+        return f;
+    }
+
+    /** APIC frame: encoding(1) mime\0 pictureType(1) description\0 data. */
+    private static byte[] apic(byte[] art, String mime) {
+        byte[] m;
+        try {
+            m = (mime == null || mime.length() == 0 ? "image/jpeg" : mime).getBytes(ASCII);
+        } catch (Exception e) {
+            m = "image/jpeg".getBytes();
+        }
+        int len = 1 + m.length + 1 + 1 + 1 + art.length;
+        byte[] f = new byte[10 + len];
+        byte[] idb = "APIC".getBytes(ASCII);
+        System.arraycopy(idb, 0, f, 0, 4);
+        f[4] = (byte) ((len >> 24) & 0xFF);
+        f[5] = (byte) ((len >> 16) & 0xFF);
+        f[6] = (byte) ((len >> 8) & 0xFF);
+        f[7] = (byte) (len & 0xFF);
+        f[8] = 0;
+        f[9] = 0;
+        int at = 10;
+        f[at++] = 0;                                  // ISO-8859-1
+        System.arraycopy(m, 0, f, at, m.length); at += m.length;
+        f[at++] = 0;                                  // mime terminator
+        f[at++] = 3;                                  // front cover
+        f[at++] = 0;                                  // empty description
+        System.arraycopy(art, 0, f, at, art.length);
         return f;
     }
 }

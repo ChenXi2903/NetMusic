@@ -68,7 +68,6 @@ public final class Backup {
             zip.closeEntry();
 
             files += addTree(zip, Paths.playlistsDir(), DIR_PLAYLISTS);
-            files += addTree(zip, Paths.coversDir(), DIR_CACHE + "/covers");
             files += addTree(zip, new File(Paths.cacheDir(), PLC_OVERS), DIR_CACHE + "/" + PLC_OVERS);
             files += addFile(zip, Paths.metaFile(), DIR_CACHE + "/meta.json");
             files += addFile(zip, Paths.orderFile(), DIR_CACHE + "/order.json");
@@ -105,9 +104,6 @@ public final class Backup {
                 } else if (name.startsWith(DIR_PLAYLISTS + "/")) {
                     File target = safeTarget(Paths.playlistsDir(), name.substring(DIR_PLAYLISTS.length() + 1));
                     if (target != null && copyTo(zip, target, buf)) restored++;
-                } else if (name.startsWith(DIR_CACHE + "/covers/")) {
-                    File target = safeTarget(Paths.coversDir(), name.substring((DIR_CACHE + "/covers/").length()));
-                    if (target != null) copyTo(zip, target, buf);
                 } else if (name.startsWith(DIR_CACHE + "/" + PLC_OVERS + "/")) {
                     File target = safeTarget(new File(Paths.cacheDir(), PLC_OVERS),
                             name.substring((DIR_CACHE + "/" + PLC_OVERS + "/").length()));

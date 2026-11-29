@@ -9,7 +9,7 @@ Android 8.1 起（minSdk 27），零第三方依赖：全部界面自绘，播�
 
 - **三页**：播放 / 歌单 / 设置。播放页是旋转的黑胶唱片，圆心显示封面。
 - **导入**：可从文件夹（SAF 目录授权或自带目录浏览器）或文件选择器导入；导入逐首生效，带进度。
-  视频文件自动抽取音轨，网易云 `.ncm` 自动解密成 flac/mp3 并把封面写进 FLAC 的 PICTURE 块。
+  视频文件自动抽取音轨，网易云 `.ncm` 自动解密成 flac/mp3 并把封面写进 FLAC 的 PICTURE 块 / mp3 的 APIC 帧。
 - **歌单**：默认「已导入歌曲」是音频库，「红心歌单」是收藏；用户歌单最多 150 个。
   非库歌单内只存放 `xxxx.nmink` 指针文件，音频实体只保留一份在 `app_song_list`。
 - **整理**：歌曲支持长按拖动排序、上移/下移、重命名（写回 ID3）、改作者、换封面、移入其他歌单。
@@ -26,9 +26,13 @@ Android 8.1 起（minSdk 27），零第三方依赖：全部界面自绘，播�
 files/playlists/app_song_list/     音频实体
 files/playlists/app_default_like/  红心指针
 files/playlists/_歌单名_/          用户歌单指针（子目录为"歌曲簇"）
-files/cache/                       元数据缓存、封面、封面缩略图
+files/cache/                       元数据缓存、排序、用户自选的歌单封面
 files/logs/                        基础日志 / 明细日志
 ```
+
+歌曲封面不落盘：每次直接从音频容器里的 FLAC `PICTURE` 块或 ID3 `APIC` 帧读取，只在内存
+`LruCache` 里留一份解码后的位图，退出即释放。只有"用户手动指定的歌单封面"会存成文件
+（`files/cache/plcovers/`），因为那是用户数据而不是副本。
 
 `.nmink` 是单行 JSON，`rel` 指向音频实体，其余字段是渲染快照：
 

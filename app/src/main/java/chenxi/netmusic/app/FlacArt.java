@@ -1,126 +1,137 @@
 package chenxi.netmusic.app;
 
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.RandomAccessFile;
-import java.nio.channels.FileChannel;
+import java.util.ArrayList;
 
 /**
- * Writes cover art into a FLAC file so every player sees it, not just this app.
+ * Writes cover artwork into a FLAC file, replacing whatever picture was there.
  *
- * <p>The container keeps a chain of metadata blocks in front of the frames; the last one has a
- * flag bit set. A PICTURE block (type 6) is appended at the end of that chain, right before the
- * first audio frame, and the old last block loses its flag.</p>
+ * <p>The container keeps a chain of metadata blocks in front of the audio frames; the last one
+ * carries a "last" flag. A PICTURE block (type 6) lives in that chain — that is exactly where every
+ * other player reads the cover from, so the app stores the user's picture there instead of keeping
+ * a side file.</p>
  */
 public final class FlacArt {
 
     private static final int TYPE_PICTURE = 6;
-    private static final int MAX_BLOCKS = 64;
+    private static final int MAX_BLOCKS = 128;
 
     private FlacArt() { }
 
-    /** Inserts {@code art} as the front cover. Returns true when the file was rewritten. */
-    public static boolean insert(File flac, byte[] art, String mime) {
+    /** True when {@code flac} already carries a picture block. */
+    public static boolean hasPicture(File flac) {
+        Chain chain = read(flac);
+        return chain != null && chain.picture >= 0;
+    }
+
+    /**
+     * Puts {@code art} in as the front cover, replacing an existing picture block.
+     * Returns true when the file was rewritten.
+     */
+    public static boolean put(File flac, byte[] art, String mime) {
         if (flac == null || !flac.isFile() || art == null || art.length == 0) return false;
-        File tmp = null;
+        Chain chain = read(flac);
+        if (chain == null) return false;
+        File tmp = new File(flac.getParentFile(), flac.getName() + ".arttmp");
         RandomAccessFile raf = null;
         try {
             raf = new RandomAccessFile(flac, "r");
-            byte[] head = new byte[4];
-            raf.readFully(head);
-            if (head[0] != 'f' || head[1] != 'L' || head[2] != 'a' || head[3] != 'C') return false;
-
-            // Walk the block chain and remember each header so the last flag can be cleared.
-            long[] blockStart = new long[MAX_BLOCKS];
-            int[] blockLen = new int[MAX_BLOCKS];
-            boolean[] blockLast = new boolean[MAX_BLOCKS];
-            int count = 0;
-            long pos = 4;
-            long audioStart = -1;
-            while (count < MAX_BLOCKS) {
-                raf.seek(pos);
-                byte[] h = new byte[4];
-                if (raf.read(h) != 4) break;
-                int len = ((h[1] & 0xFF) << 16) | ((h[2] & 0xFF) << 8) | (h[3] & 0xFF);
-                boolean last = (h[0] & 0x80) != 0;
-                int type = h[0] & 0x7F;
-                if (type == TYPE_PICTURE) {
-                    Logs.v("flac: picture already present in " + flac.getName());
-                    return false;
-                }
-                blockStart[count] = pos;
-                blockLen[count] = len;
-                blockLast[count] = last;
-                count++;
-                pos += 4 + len;
-                if (last) {
-                    audioStart = pos;
-                    break;
-                }
-            }
-            if (audioStart < 0 || count == 0) return false;
-
-            byte[] picture = pictureBlock(art, mime);
-            tmp = new File(flac.getParentFile(), flac.getName() + ".arttmp");
             FileOutputStream os = new FileOutputStream(tmp);
             try {
-                os.write(head);
+                os.write(new byte[] { 'f', 'L', 'a', 'C' });
                 byte[] buf = new byte[64 * 1024];
-                for (int i = 0; i < count; i++) {
-                    raf.seek(blockStart[i]);
-                    int total = 4 + blockLen[i];
-                    int type = blockLen[i];
-                    // header
-                    byte[] bh = new byte[4];
-                    raf.readFully(bh);
-                    // the old last block must stop pretending it is last
-                    bh[0] = (byte) (bh[0] & 0x7F);
-                    os.write(bh);
-                    int left = type;
+                byte[] picture = pictureBlock(art, mime);
+                for (int i = 0; i < chain.count; i++) {
+                    if (i == chain.picture) continue; // drop the old picture
+                    raf.seek(chain.start[i]);
+                    byte[] h = new byte[4];
+                    raf.readFully(h);
+                    // The picture is appended last, so every other block loses the "last" flag;
+                    // leaving it set would make decoders treat the picture as the first frame.
+                    h[0] = (byte) (h[0] & 0x7F);
+                    os.write(h);
+                    int left = chain.len[i];
                     while (left > 0) {
                         int n = Math.min(left, buf.length);
                         raf.readFully(buf, 0, n);
                         os.write(buf, 0, n);
                         left -= n;
                     }
-                    if (total < 0) return false;
                 }
                 os.write(picture);
-                // audio frames, straight copy
-                raf.seek(audioStart);
+                raf.seek(chain.audioStart);
                 int n;
                 while ((n = raf.read(buf)) > 0) os.write(buf, 0, n);
             } finally {
                 os.close();
             }
-
             raf.close();
             raf = null;
-            if (flac.delete()) {
-                if (tmp.renameTo(flac)) {
-                    Logs.v("flac: cover embedded " + art.length + " B in " + flac.getName());
-                    return true;
-                }
-                Logs.b("flac: rename failed after embed " + flac.getName());
-            } else {
-                Logs.b("flac: delete failed before embed " + flac.getName());
+            if (tmp.length() > flac.length()) {
+                // Picture replaced a smaller one; still fine, but say so when it grows a lot.
+                Logs.v("flac: picture rewritten, " + tmp.length() + " B");
             }
+            if (flac.delete() && tmp.renameTo(flac)) {
+                Logs.b("flac: cover stored " + art.length + " B in " + flac.getName());
+                return true;
+            }
+            Logs.b("flac: swap failed for " + flac.getName());
             return false;
         } catch (Exception e) {
-            Logs.e("flac: embed " + (flac == null ? "?" : flac.getName()), e);
+            Logs.e("flac: put " + (flac == null ? "?" : flac.getName()), e);
             return false;
         } finally {
             if (raf != null) try { raf.close(); } catch (Exception ignored) { }
-            if (tmp != null && tmp.isFile()) {
-                boolean ok = flac != null && flac.isFile();
-                if (!ok) {
-                    // The original is gone: keep the rewritten file rather than losing audio.
-                    tmp.renameTo(flac);
-                } else {
-                    tmp.delete();
+            if (tmp.isFile()) {
+                if (flac != null && !flac.isFile()) tmp.renameTo(flac); // never lose the audio
+                else tmp.delete();
+            }
+        }
+    }
+
+    /** Parsed metadata chain: block offsets, lengths, picture index and where the frames start. */
+    private static final class Chain {
+        int count;
+        long[] start = new long[MAX_BLOCKS];
+        int[] len = new int[MAX_BLOCKS];
+        int picture = -1;
+        long audioStart = -1;
+    }
+
+    private static Chain read(File flac) {
+        if (flac == null || !flac.isFile()) return null;
+        RandomAccessFile raf = null;
+        try {
+            raf = new RandomAccessFile(flac, "r");
+            byte[] head = new byte[4];
+            if (raf.read(head) != 4) return null;
+            if (head[0] != 'f' || head[1] != 'L' || head[2] != 'a' || head[3] != 'C') return null;
+            Chain c = new Chain();
+            long pos = 4;
+            while (c.count < MAX_BLOCKS) {
+                raf.seek(pos);
+                byte[] h = new byte[4];
+                if (raf.read(h) != 4) return null;
+                int len = ((h[1] & 0xFF) << 16) | ((h[2] & 0xFF) << 8) | (h[3] & 0xFF);
+                boolean last = (h[0] & 0x80) != 0;
+                int type = h[0] & 0x7F;
+                if (type == TYPE_PICTURE) c.picture = c.count;
+                c.start[c.count] = pos;
+                c.len[c.count] = len;
+                c.count++;
+                pos += 4 + len;
+                if (last) {
+                    c.audioStart = pos;
+                    return c;
                 }
             }
+            return null;
+        } catch (Exception e) {
+            return null;
+        } finally {
+            if (raf != null) try { raf.close(); } catch (Exception ignored) { }
         }
     }
 
@@ -131,15 +142,15 @@ public final class FlacArt {
         int body = 4 + 4 + mimeBytes.length + 4 + 4 * 4 + 4 + art.length;
         byte[] out = new byte[4 + body];
         int p = 0;
-        out[p++] = (byte) (0x80 | TYPE_PICTURE); // last block
+        out[p++] = (byte) (0x80 | TYPE_PICTURE);
         out[p++] = (byte) ((body >> 16) & 0xFF);
         out[p++] = (byte) ((body >> 8) & 0xFF);
         out[p++] = (byte) (body & 0xFF);
-        p = putInt(out, p, 3);                       // picture type: front cover
+        p = putInt(out, p, 3);
         p = putInt(out, p, mimeBytes.length);
         System.arraycopy(mimeBytes, 0, out, p, mimeBytes.length);
         p += mimeBytes.length;
-        p = putInt(out, p, 0);                       // description length
+        p = putInt(out, p, 0);
         p = putInt(out, p, wh[0]);
         p = putInt(out, p, wh[1]);
         p = putInt(out, p, 24);

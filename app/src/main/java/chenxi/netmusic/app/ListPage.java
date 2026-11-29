@@ -379,10 +379,15 @@ public class ListPage extends LinearLayout {
             cover.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(60), Ui.dp(60)));
             cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
             cover.setBackground(Ui.round(Ui.CARD2, 10));
-            Bitmap bm = Meta.load(p.cover, 200);
-            if (bm != null) cover.setImageBitmap(bm);
-            else cover.setImageResource(R.drawable.ic_cover);
-            cover.setColorFilter(bm == null ? Ui.DIM : 0);
+            if (p.cover != null) {
+                Bitmap bm = Meta.load(p.cover, 200);
+                if (bm != null) cover.setImageBitmap(bm);
+                else cover.setImageResource(R.drawable.ic_cover);
+                cover.setColorFilter(bm == null ? Ui.DIM : 0);
+            } else {
+                // Artwork comes from the newest song's container, decoded off the main thread.
+                Art.loadInto(cover, p.coverSong == null ? null : p.coverSong.file, 200, R.drawable.ic_cover);
+            }
             cover.setClipToOutline(true);
             cover.setOutlineProvider(new ViewOutlineProviderCompat(10));
             row.addView(cover);

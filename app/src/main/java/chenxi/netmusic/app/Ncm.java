@@ -115,28 +115,23 @@ public final class Ncm {
                 out.delete();
                 return null;
             }
-            // The cover lives in the container, right in front of the audio, and would otherwise be
-            // lost by the conversion: write it next to the audio so the UI still has artwork.
+            // The cover lives inside the .ncm container, right in front of the audio. Put it into
+            // the output container itself (PICTURE block for flac, APIC frame for mp3) so every
+            // player shows it and the app never has to keep a second copy of the picture.
             byte[] cover = readCover(raf, afterMeta, audioStart);
             if (cover != null) {
-                String cext = (cover[0] & 0xFF) == 0x89 ? ".png" : ".jpg";
-                boolean embedded = false;
+                String mime = (cover[0] & 0xFF) == 0x89 ? "image/png" : "image/jpeg";
+                boolean stored = false;
                 if ("flac".equals(ext)) {
-                    String mime = cext.equals(".png") ? "image/png" : "image/jpeg";
-                    embedded = FlacArt.insert(out, cover, mime);
+                    stored = FlacArt.put(out, cover, mime);
+                } else if ("mp3".equals(ext)) {
+                    stored = Tags.writeFull(out, title, artist, cover, mime);
                 }
-                // FLAC gets a real PICTURE block so every player shows the cover; anything else
-                // (or a failed rewrite) keeps a sidecar file that Meta picks up.
-                if (!embedded) {
-                    File side = new File(dir, baseName + ".cover" + cext);
-                    try {
-                        OutputStream cos = new FileOutputStream(side);
-                        try { cos.write(cover); } finally { cos.close(); }
-                        Logs.v("ncm: cover " + cover.length + " B -> " + side.getName());
-                    } catch (Exception e) {
-                        Logs.b("ncm: cover write failed (" + e.getClass().getSimpleName() + ")");
-                    }
+                if (!stored) {
+                    Logs.b("ncm: cover not stored (" + cover.length + " B, ext=" + ext + ")");
                 }
+            } else if ("mp3".equals(ext) && (title != null || artist != null)) {
+                Tags.writeFull(out, title, artist, null, null);
             }
             return out;
         } catch (Exception e) {

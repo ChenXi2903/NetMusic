@@ -88,6 +88,46 @@ public final class Migration {
 
         // 4. Two pointers inside one playlist for the same song.
         for (File dir : dirs) dedupePointers(dir);
+
+        // 5. Cover copies produced by older builds: artwork now lives inside the audio container,
+        //    so these files are pure waste (and were the reason the app appeared to duplicate art).
+        purgeCopiedArt(lib, dirs);
+    }
+
+    /** Deletes "<name>.cover.jpg|png" sidecars and the old files/cache/covers directory. */
+    private static void purgeCopiedArt(File lib, java.util.List<File> dirs) {
+        int removed = 0;
+        java.util.List<File> all = new java.util.ArrayList<File>(dirs);
+        all.add(lib);
+        for (File dir : all) {
+            java.util.List<File> hits = new java.util.ArrayList<File>();
+            collectSidecars(dir, hits);
+            for (File f : hits) {
+                if (f.delete()) removed++;
+            }
+        }
+        File legacy = Paths.coversDir();
+        if (legacy.isDirectory()) {
+            File[] kids = legacy.listFiles();
+            if (kids != null) {
+                for (File f : kids) {
+                    if (f.isFile() && f.delete()) removed++;
+                }
+            }
+        }
+        if (removed > 0) Logs.b("migrate: dropped " + removed + " copied cover file(s)");
+    }
+
+    private static void collectSidecars(File dir, java.util.List<File> out) {
+        File[] kids = dir.listFiles();
+        if (kids == null) return;
+        for (File k : kids) {
+            if (k.isDirectory()) {
+                if (!k.getName().startsWith(".")) collectSidecars(k, out);
+            } else if (k.getName().endsWith(".cover.jpg") || k.getName().endsWith(".cover.png")) {
+                out.add(k);
+            }
+        }
     }
 
     /** Moves {@code src} into the library (or reuses an identical file already there). */
@@ -116,32 +156,9 @@ public final class Migration {
             }
             src.delete();
         }
-        moveSidecar(src, target);
         if (print != null) byPrint.put(print, target);
         return target;
     }
-
-    /** Carries the decryptor's sidecar artwork along when a file moves into the library. */
-    private static void moveSidecar(File from, File to) {
-        File dir = from.getParentFile();
-        if (dir == null || to == null) return;
-        String oldBase = Paths.baseOf(from.getName());
-        String newBase = Paths.baseOf(to.getName());
-        for (String ext : new String[] { ".cover.jpg", ".cover.png" }) {
-            File src = new File(dir, oldBase + ext);
-            if (!src.isFile()) continue;
-            File dst = new File(to.getParentFile(), newBase + ext);
-            if (!src.renameTo(dst)) {
-                try {
-                    Lib.copyFile(src, dst);
-                    src.delete();
-                } catch (Exception e) {
-                    Logs.e("migrate: sidecar " + src.getName(), e);
-                }
-            }
-        }
-    }
-
     private static void collectAudio(File dir, List<File> out) {
         File[] kids = dir.listFiles();
         if (kids == null) return;

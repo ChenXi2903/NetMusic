@@ -60,34 +60,11 @@ public final class Converter {
         while (target.exists()) {
             target = new File(dir, base + " (" + (n++) + ")." + ext);
         }
-        moveSidecar(raw, target);
         if (raw.renameTo(target)) return target;
         Lib.copyFile(raw, target);
         raw.delete();
         return target;
     }
-
-    /** Keeps the cover that the decryptor wrote beside the audio in sync with the final name. */
-    private static void moveSidecar(File raw, File target) {
-        String rawName = raw.getName();
-        int dot = rawName.lastIndexOf('.');
-        String rawBase = dot > 0 ? rawName.substring(0, dot) : rawName;
-        String targetBase = Paths.baseOf(target.getName());
-        for (String ext : new String[] { ".cover.jpg", ".cover.png" }) {
-            File from = new File(raw.getParentFile(), rawBase + ext);
-            if (!from.isFile()) continue;
-            File to = new File(target.getParentFile(), targetBase + ext);
-            if (!from.renameTo(to)) {
-                try {
-                    Lib.copyFile(from, to);
-                    from.delete();
-                } catch (Exception e) {
-                    Logs.b("convert: cover move failed (" + e.getClass().getSimpleName() + ")");
-                }
-            }
-        }
-    }
-
     /** Copies the first audio track into an m4a container, no video. */
     public static boolean extractAudio(File src, File dst) {
         MediaExtractor ex = new MediaExtractor();

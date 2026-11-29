@@ -250,8 +250,7 @@ public final class Lib {
             }
         }
         p.recomputeTotals();
-        File cover = coverFileFor(p.key);
-        if (cover.isFile() && cover.length() > 0) p.cover = cover.getAbsolutePath();
+        refreshCover(p);
         return p;
     }
 
@@ -333,24 +332,23 @@ public final class Lib {
         }
     }
 
+    /**
+     * Keeps two things in sync with the directory: the user-chosen playlist cover file (if any)
+     * and the newest song, whose embedded artwork is the fallback cover. No picture is copied.
+     */
     private void refreshCover(Playlist p) {
         File cover = coverFileFor(p.key);
-        if (cover.isFile() && cover.length() > 0) {
-            p.cover = cover.getAbsolutePath();
-            return;
-        }
+        p.cover = cover.isFile() && cover.length() > 0 ? cover.getAbsolutePath() : null;
         Song newest = null;
         for (Song s : p.songs) {
-            if (s.cover == null) continue;
             if (newest == null || s.mtime > newest.mtime) newest = s;
         }
         for (Cluster c : p.clusters) {
             for (Song s : c.songs) {
-                if (s.cover == null) continue;
                 if (newest == null || s.mtime > newest.mtime) newest = s;
             }
         }
-        p.cover = newest == null ? null : newest.cover;
+        p.coverSong = newest;
     }
 
     /** Coalesced, rate limited UI notification: at most one refresh per 100 ms. */
@@ -445,8 +443,6 @@ public final class Lib {
             s.title = Json.str(m, "t", null);
             s.artist = Json.str(m, "a", null);
             s.durationMs = Json.lng(m, "d", 0);
-            File cover = Meta.coverFile(rel);
-            if (cover.isFile() && cover.length() > 0) s.cover = cover.getAbsolutePath();
             s.needsMeta = false;
         } else {
             s.needsMeta = true;
@@ -801,8 +797,7 @@ public final class Lib {
         }
         if (!s.file.delete()) return "删除失败";
         deleteSidecar(s.file);
-        File cover = Meta.coverFile(s.rel);
-        if (cover.isFile()) cover.delete();
+        Art.invalidate(s.file);
         cacheEntries.remove(s.rel);
         removePointers(s.rel);
         if (p != null) inMemoryRemove(p, s);
@@ -876,30 +871,6 @@ public final class Lib {
         poke();
         return null;
     }
-
-    /** Picks an unused {@code <name>.nmink} path inside {@code dir}. */
-    /** Sidecar artwork written by the decryptor ("<name>.cover.jpg" / ".cover.png"). */
-    private static void moveSidecar(File from, File to) {
-        if (from == null || to == null) return;
-        File dir = from.getParentFile();
-        if (dir == null) return;
-        String oldBase = Paths.baseOf(from.getName());
-        String newBase = Paths.baseOf(to.getName());
-        for (String ext : new String[] { ".cover.jpg", ".cover.png" }) {
-            File src = new File(dir, oldBase + ext);
-            if (!src.isFile()) continue;
-            File dst = new File(to.getParentFile(), newBase + ext);
-            if (!src.renameTo(dst)) {
-                try {
-                    copyFile(src, dst);
-                    src.delete();
-                } catch (IOException e) {
-                    Logs.e("sidecar: move", e);
-                }
-            }
-        }
-    }
-
     private static void deleteSidecar(File audio) {
         if (audio == null) return;
         File dir = audio.getParentFile();
@@ -998,23 +969,12 @@ public final class Lib {
         Object cached;
         cached = cacheEntries.remove(oldRel);
         if (cached != null) cacheEntries.put(newRel, cached);
-        File oldCover = Meta.coverFile(oldRel);
-        File newCover = Meta.coverFile(newRel);
-        if (oldCover.isFile()) {
-            try {
-                copyFile(oldCover, newCover);
-            } catch (IOException e) {
-                Logs.e("rename: cover", e);
-            }
-            oldCover.delete();
-        }
-
-        moveSidecar(s.file, target);
+        Art.invalidate(s.file);
+        deleteSidecar(target);
         s.file = target;
         s.rel = newRel;
         s.size = target.length();
         s.mtime = target.lastModified();
-        if (s.cover != null && newCover.isFile()) s.cover = newCover.getAbsolutePath();
         if (s.link != null) {
             File oldLink = s.link;
             File newLink = freeLinkFile(oldLink.getParentFile(), s);

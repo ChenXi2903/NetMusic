@@ -192,12 +192,7 @@ public class SearchAct extends Activity {
             ImageView cover = new ImageView(SearchAct.this);
             cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
             cover.setBackground(Ui.round(Ui.CARD2, 10));
-            Bitmap bmp = h.song.cover == null ? null : Meta.load(h.song.cover, 160);
-            if (bmp != null) cover.setImageBitmap(bmp);
-            else {
-                cover.setImageResource(R.drawable.ic_music);
-                cover.setColorFilter(Ui.DIM);
-            }
+            Art.loadInto(cover, h.song.file, 160, R.drawable.ic_music);
             LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(Ui.dp(44), Ui.dp(44));
             cp.rightMargin = Ui.dp(11);
             row.addView(cover, cp);

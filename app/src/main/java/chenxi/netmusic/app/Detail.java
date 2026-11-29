@@ -433,12 +433,23 @@ public class Detail extends Activity {
                     Ui.toast(this, "图片读取失败");
                     return;
                 }
-                File out = Meta.coverFile(row.song.rel);
-                if (Meta.saveSquare(bmp, out, Meta.COVER_MAX)) {
-                    Ui.toast(this, "封面已更新");
+                Song target = row.song;
+                byte[] art = Art.encode(bmp, 1000);
+                boolean stored = false;
+                if (art != null) {
+                    String ext = Paths.extOf(target.file.getName());
+                    if ("mp3".equals(ext)) {
+                        stored = Tags.writeFull(target.file, target.title, target.artist, art, "image/jpeg");
+                    } else if ("flac".equals(ext)) {
+                        stored = FlacArt.put(target.file, art, "image/jpeg");
+                    }
+                }
+                if (stored) {
+                    Art.invalidate(target.file);
+                    Ui.toast(this, "封面已写入文件");
                     rebuild();
                 } else {
-                    Ui.toast(this, "封面保存失败");
+                    Ui.toast(this, "该格式暂不支持内嵌封面");
                 }
             } catch (Exception e) {
                 Ui.toast(this, "图片读取失败");
@@ -716,12 +727,7 @@ public class Detail extends Activity {
             ImageView cover = new ImageView(Detail.this);
             cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
             cover.setBackground(Ui.round(Ui.CARD2, 10));
-            Bitmap bmp = s.cover == null ? null : Meta.load(s.cover, 160);
-            if (bmp != null) cover.setImageBitmap(bmp);
-            else {
-                cover.setImageResource(R.drawable.ic_music);
-                cover.setColorFilter(Ui.DIM);
-            }
+            Art.loadInto(cover, s.file, 160, R.drawable.ic_music);
             LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(Ui.dp(52), Ui.dp(52));
             cp.rightMargin = Ui.dp(11);
             row.addView(cover, cp);
