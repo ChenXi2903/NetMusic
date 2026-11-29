@@ -1,4 +1,4 @@
-# NetMusic+
+<h1><img src="icon.png" width="44" height="44" align="absmiddle" alt="NetMusic+"> NetMusic+</h1>
 
 支持将 ncm、mp3、mp4 带音频等格式文件导入本地播放器中播放的精简播放器。
 
