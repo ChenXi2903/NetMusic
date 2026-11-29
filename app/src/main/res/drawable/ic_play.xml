@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Triangle centred on the 24dp viewport: bbox x 6.5..17.5, y 5..19, so the glyph sits
+     exactly in the middle of the round play button instead of 1.5dp to the right. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
-    <path android:fillColor="#FFFFFFFF" android:pathData="M8,5 L19,12 L8,19 Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M6.5,5 L17.5,12 L6.5,19 Z" />
 </vector>

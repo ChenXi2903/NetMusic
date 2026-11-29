@@ -194,6 +194,9 @@ public class Main extends android.app.Activity {
         @Override
         public void run() {
             try {
+                // The library rebuilds every Song on a rescan, so the transport queue has to be
+                // re-pointed at the fresh objects before the page redraws.
+                Pl.get().refreshQueueFromLib();
                 primeIfIdle();
                 refreshAll();
             } catch (Exception e) {

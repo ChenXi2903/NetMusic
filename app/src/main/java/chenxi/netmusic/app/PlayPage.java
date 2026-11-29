@@ -11,6 +11,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.AdapterView;
 import android.widget.CheckBox;
+import android.widget.CompoundButton;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -189,8 +190,7 @@ public class PlayPage extends LinearLayout implements Pl.Listener {
                 cycleMode();
             }
         });
-        left.addView(modeIcon, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        left.addView(modeIcon, tapBox(0));
 
         ImageView prev = Ui.tapIcon(host, R.drawable.ic_prev, Ui.ICON_XL, Ui.TEXT);
         prev.setOnClickListener(new View.OnClickListener() {
@@ -199,10 +199,7 @@ public class PlayPage extends LinearLayout implements Pl.Listener {
                 Pl.get().prev();
             }
         });
-        LinearLayout.LayoutParams prevLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        prevLp.leftMargin = Ui.dp(6);
-        left.addView(prev, prevLp);
+        left.addView(prev, tapBox(Ui.dp(6)));
 
         FrameLayout ppBox = new FrameLayout(host);
         playPause = Ui.icon(host, R.drawable.ic_play, Ui.PLAY, 0xFFFFFFFF);
@@ -236,7 +233,7 @@ public class PlayPage extends LinearLayout implements Pl.Listener {
                 Pl.get().next();
             }
         });
-        right.addView(next);
+        right.addView(next, tapBox(0));
 
         ImageView listIcon = Ui.tapIcon(host, R.drawable.ic_list, Ui.ICON_LG, Ui.DIM);
         listIcon.setOnClickListener(new View.OnClickListener() {
@@ -245,10 +242,7 @@ public class PlayPage extends LinearLayout implements Pl.Listener {
                 showQueue(v);
             }
         });
-        LinearLayout.LayoutParams listLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        listLp.leftMargin = Ui.dp(6);
-        right.addView(listIcon, listLp);
+        right.addView(listIcon, tapBox(Ui.dp(6)));
 
         addView(controls);
 
@@ -552,6 +546,14 @@ public class PlayPage extends LinearLayout implements Pl.Listener {
         });
     }
 
+    /** Fixed square box for a tapIcon. Passing WRAP_CONTENT when adding would override the box
+     *  and shrink the icon to its drawable size, which is what made prev look smaller than next. */
+    private LinearLayout.LayoutParams tapBox(int leftMarginPx) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Ui.dp(Ui.TAP), Ui.dp(Ui.TAP));
+        lp.leftMargin = leftMarginPx;
+        return lp;
+    }
+
     // ------------------------------------------------------------------ sleep timer
 
     private void showSleepDialog() {
@@ -560,34 +562,42 @@ public class PlayPage extends LinearLayout implements Pl.Listener {
         box.setOrientation(LinearLayout.VERTICAL);
         Ui.pad(box, 20);
 
+        // Two equal rows: seven chips in one row overflow on any width, which is what squeezed
+        // "60 分" into a vertical stack. Each cell takes the same share, so nothing is clipped.
+        final int[][] presetRows = { { 1, 2, 5, 10 }, { 15, 30, 60 } };
         final int[] minutes = { 1, 2, 5, 10, 15, 30, 60 };
         final int[] picked = { 0 };
-        LinearLayout chips = new LinearLayout(c);
-        chips.setOrientation(LinearLayout.HORIZONTAL);
-        final int[] ids = new int[minutes.length];
+        final TextView[] chips = new TextView[minutes.length];
+
         box.addView(Ui.text(c, "定时关闭", 15, Ui.TEXT));
-        LinearLayout row = new LinearLayout(c);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setPadding(0, Ui.dp(12), 0, Ui.dp(10));
-        for (int i = 0; i < minutes.length; i++) {
-            final int m = minutes[i];
-            final TextView t = Ui.text(c, m + " 分", 12, Ui.TEXT);
-            t.setBackground(Ui.round(Ui.CARD2, 12));
-            Ui.pad(t, 8, 6, 8, 6);
-            t.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    for (int k = 0; k < ids.length; k++) ids[k] = 0;
-                    picked[0] = m;
-                    t.setBackground(Ui.round(Ui.ACCENT, 12));
-                }
-            });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.rightMargin = Ui.dp(6);
-            row.addView(t, lp);
+
+        for (int r = 0; r < presetRows.length; r++) {
+            LinearLayout row = new LinearLayout(c);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setPadding(0, r == 0 ? Ui.dp(12) : Ui.dp(6), 0, 0);
+            for (int i = 0; i < presetRows[r].length; i++) {
+                final int m = presetRows[r][i];
+                final TextView t = Ui.text(c, m + " 分", 14, Ui.TEXT);
+                t.setGravity(android.view.Gravity.CENTER);
+                Ui.pad(t, 2, 10, 2, 10);
+                t.setBackground(Ui.round(Ui.CARD2, 12));
+                t.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        // Single choice that cannot be undone: tapping the selected chip keeps it.
+                        picked[0] = m;
+                        paintChips(chips, minutes, picked[0]);
+                    }
+                });
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                lp.rightMargin = Ui.dp(6);
+                if (i == presetRows[r].length - 1) lp.rightMargin = 0;
+                row.addView(t, lp);
+                for (int k = 0; k < minutes.length; k++) if (minutes[k] == m) chips[k] = t;
+            }
+            box.addView(row);
         }
-        box.addView(row);
 
         final CheckBox afterTrack = new CheckBox(c);
         afterTrack.setText("仅播放完当前歌曲后停止");
@@ -598,35 +608,107 @@ public class PlayPage extends LinearLayout implements Pl.Listener {
         final CheckBox exitApp = new CheckBox(c);
         exitApp.setText("停止后直接退出本应用");
         exitApp.setTextColor(Ui.TEXT);
-        box.addView(afterTrack);
-        box.addView(finishFirst);
-        box.addView(exitApp);
 
-        new AlertDialog.Builder(c, android.R.style.Theme_Material_Dialog_Alert)
-                .setView(box)
-                .setPositiveButton("开始计时", new android.content.DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(android.content.DialogInterface d, int w) {
-                        if (afterTrack.isChecked()) {
-                            Pl.get().setSleepAfterTrack(true, exitApp.isChecked());
-                        } else if (picked[0] > 0) {
-                            Pl.get().setSleepMinutes(picked[0], finishFirst.isChecked(), exitApp.isChecked());
-                        } else {
-                            host.toast("先选一个时长");
-                            return;
-                        }
-                        host.toast("已设定时关闭");
-                        refresh();
-                    }
-                })
-                .setNeutralButton("取消定时", new android.content.DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(android.content.DialogInterface d, int w) {
-                        Pl.get().clearSleepTimer();
-                        refresh();
-                    }
-                })
-                .setNegativeButton("关闭", null)
-                .show();
+        // The two "stop after this song" switches describe the same moment, so they exclude
+        // each other; leaving both ticked made the order of operations ambiguous.
+        afterTrack.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton b, boolean on) {
+                if (on) finishFirst.setChecked(false);
+            }
+        });
+        finishFirst.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton b, boolean on) {
+                if (on) afterTrack.setChecked(false);
+            }
+        });
+
+        LinearLayout flags = new LinearLayout(c);
+        flags.setOrientation(LinearLayout.VERTICAL);
+        flags.setPadding(0, Ui.dp(8), 0, 0);
+        flags.addView(afterTrack);
+        flags.addView(finishFirst);
+        flags.addView(exitApp);
+        box.addView(flags);
+
+        // Show what is running right now, so reopening the dialog is not a guess.
+        long left = Pl.get().sleepRemaining();
+        if (left > 0) box.addView(Ui.text(c, "当前还剩 " + Ui.time(left), 12, Ui.DIM));
+        else if (Pl.get().isSleepAfterTrack()) box.addView(Ui.text(c, "当前：播完这首就停", 12, Ui.DIM));
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(c, android.R.style.Theme_Material_Dialog_Alert)
+                .setView(scrollWrap(c, box))
+                .setPositiveButton("开始计时", null)
+                .setNegativeButton("关闭", null);
+        // "取消定时" only makes sense while something is actually scheduled.
+        if (Pl.get().hasSleepTimer()) {
+            builder.setNeutralButton("取消定时", new android.content.DialogInterface.OnClickListener() {
+                @Override
+                public void onClick(android.content.DialogInterface d, int w) {
+                    Pl.get().clearSleepTimer();
+                    refresh();
+                }
+            });
+        }
+        final AlertDialog dlg = builder.create();
+        dlg.show();
+        // Intercept the positive button so "no duration picked" keeps the dialog open.
+        dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (afterTrack.isChecked()) {
+                    Pl.get().setSleepAfterTrack(true, exitApp.isChecked());
+                } else if (picked[0] > 0) {
+                    Pl.get().setSleepMinutes(picked[0], finishFirst.isChecked(), exitApp.isChecked());
+                } else {
+                    host.toast("先选一个时长");
+                    return;
+                }
+                host.toast("已设定时关闭");
+                dlg.dismiss();
+                refresh();
+            }
+        });
+    }
+
+    /** Wraps dialog content so a short screen can still reach the bottom row. */
+    private View scrollWrap(Context c, View content) {
+        if (content == null) return null;
+        MaxScrollView sc = new MaxScrollView(c, Math.round(Ui.screenHeight() * 0.62f));
+        sc.setFillViewport(true);
+        sc.addView(content, new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return sc;
+    }
+
+    /** ScrollView that stays as short as its content unless the content is taller than the cap. */
+    private static final class MaxScrollView extends android.widget.ScrollView {
+        private final int cap;
+
+        MaxScrollView(Context c, int capPx) {
+            super(c);
+            this.cap = Math.max(capPx, Ui.dp(160));
+        }
+
+        @Override
+        protected void onMeasure(int widthSpec, int heightSpec) {
+            int available = MeasureSpec.getSize(heightSpec);
+            int limit = MeasureSpec.getMode(heightSpec) == MeasureSpec.UNSPECIFIED
+                    ? cap
+                    : Math.min(cap, available > 0 ? available : cap);
+            super.onMeasure(widthSpec, MeasureSpec.makeMeasureSpec(limit, MeasureSpec.AT_MOST));
+        }
+    }
+
+    /** Repaints every chip so exactly one of them looks selected. */
+    private void paintChips(TextView[] chips, int[] minutes, int selected) {
+        for (int i = 0; i < chips.length; i++) {
+            TextView t = chips[i];
+            if (t == null) continue;
+            boolean on = minutes[i] == selected;
+            t.setBackground(Ui.round(on ? Ui.ACCENT : Ui.CARD2, 12));
+            t.setTextColor(on ? 0xFFFFFFFF : Ui.TEXT);
+        }
     }
 }

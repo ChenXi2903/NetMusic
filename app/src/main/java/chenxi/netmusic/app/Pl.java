@@ -313,6 +313,15 @@ public final class Pl {
     }
 
     public void next() {
+        if (pending != null) {
+            // The user picked another playlist while this track was still running: pressing next
+            // means "go there now", so honour the pending context instead of the stale queue.
+            Playlist target = pending;
+            pending = null;
+            playFrom(target, 0);
+            return;
+        }
+        refreshQueueFromLib();
         if (!nextUp.isEmpty()) {
             Song s = nextUp.remove(0);
             queue.add(index + 1, s);
@@ -342,6 +351,14 @@ public final class Pl {
     }
 
     public void prev() {
+        if (pending != null) {
+            Playlist target = pending;
+            pending = null;
+            int last = target.ordered().size() - 1;
+            playFrom(target, last < 0 ? 0 : last);
+            return;
+        }
+        refreshQueueFromLib();
         if (queue.isEmpty()) return;
         if (currentGone()) {
             // Same as next(): the current entry is a dangling reference, just move forward.
@@ -437,6 +454,70 @@ public final class Pl {
         mp = null;
     }
 
+    /**
+     * Rebuilds the queue from the live library while keeping the same logical song playing.
+     *
+     * The queue holds Song snapshots taken when playback started. Deleting every playlist and
+     * importing again makes the library build brand new Song objects, so the old queue points at
+     * files that no longer exist; next()/prev() then stall and the user has to walk back into the
+     * playlist and tap a row again. Re-reading by playlist key and relocating the current song by
+     * entry/rel keeps the transport working.
+     */
+    public void refreshQueueFromLib() {
+        if (current == null) return;
+        App app;
+        try {
+            app = App.get();
+        } catch (Throwable t) {
+            return;
+        }
+        if (app == null) return;
+        Lib lib = Lib.get(app);
+        Playlist p = playlistKey == null ? null : lib.byKey(playlistKey);
+        if (p == null) {
+            // The playlist that started playback is gone: find whoever owns the current song now.
+            for (Playlist x : lib.playlists()) {
+                for (Song s : x.ordered()) {
+                    if (sameSong(s, current)) {
+                        p = x;
+                        break;
+                    }
+                }
+                if (p != null) break;
+            }
+            if (p == null) return;
+            playlistKey = p.key;
+            playlistName = p.name;
+        }
+        List<Song> songs = p.ordered();
+        if (songs.isEmpty()) return;
+        int at = -1;
+        for (int i = 0; i < songs.size(); i++) {
+            if (sameSong(songs.get(i), current)) {
+                at = i;
+                break;
+            }
+        }
+        queue.clear();
+        queue.addAll(songs);
+        if (at >= 0) {
+            index = at;
+            current = songs.get(at);
+        } else if (index >= songs.size()) {
+            index = songs.size() - 1;
+        } else if (index < 0) {
+            index = 0;
+        }
+    }
+
+    /** Same track across library rescans: rel and entry survive, object identity does not. */
+    private static boolean sameSong(Song a, Song b) {
+        if (a == null || b == null) return false;
+        if (a.rel != null && a.rel.equals(b.rel)) return true;
+        if (a.entry != null && a.entry.equals(b.entry)) return true;
+        return a.file != null && b.file != null && a.file.equals(b.file);
+    }
+
     public void switchContext(Playlist p) {
         if (p == null) return;
         if (current == null || queue.isEmpty()) {
@@ -445,7 +526,7 @@ public final class Pl {
         }
         List<Song> songs = p.ordered();
         for (int i = 0; i < songs.size(); i++) {
-            if (songs.get(i).rel.equals(current.rel)) {
+            if (sameSong(songs.get(i), current)) {
                 queue.clear();
                 queue.addAll(songs);
                 index = i;
@@ -496,6 +577,9 @@ public final class Pl {
     // ------------------------------------------------------------------ sleep timer
 
     public boolean hasSleepTimer() { return sleepAfterTrack || sleepDeadline > 0; }
+
+    /** True when the timer is "stop once this track ends" instead of a countdown. */
+    public boolean isSleepAfterTrack() { return sleepAfterTrack; }
 
     public long sleepRemaining() {
         if (sleepDeadline <= 0) return 0;
