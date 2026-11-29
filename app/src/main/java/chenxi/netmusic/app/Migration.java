@@ -89,20 +89,27 @@ public final class Migration {
         // 4. Two pointers inside one playlist for the same song.
         for (File dir : dirs) dedupePointers(dir);
 
-        // 5. Cover copies produced by older builds: artwork now lives inside the audio container,
-        //    so these files are pure waste (and were the reason the app appeared to duplicate art).
-        purgeCopiedArt(lib, dirs);
+        // 5. Cover copies produced by older builds. Artwork now lives inside the audio container, so
+        //    these files are waste — but a song written by an even older build has no artwork in its
+        //    container at all, and the sidecar is the only copy left. Absorb those into the audio
+        //    file first, then delete the sidecar, so old libraries gain covers instead of losing them.
+        absorbCopiedArt(lib, dirs);
     }
 
-    /** Deletes "<name>.cover.jpg|png" sidecars and the old files/cache/covers directory. */
-    private static void purgeCopiedArt(File lib, java.util.List<File> dirs) {
+    /**
+     * Moves "<name>.cover.jpg|png" sidecars into the matching audio container when it has no
+     * artwork yet, then deletes every sidecar and the old {@code files/cache/covers} directory.
+     */
+    private static void absorbCopiedArt(File lib, java.util.List<File> dirs) {
         int removed = 0;
+        int absorbed = 0;
         java.util.List<File> all = new java.util.ArrayList<File>(dirs);
         all.add(lib);
         for (File dir : all) {
             java.util.List<File> hits = new java.util.ArrayList<File>();
             collectSidecars(dir, hits);
             for (File f : hits) {
+                if (absorbInto(f)) absorbed++;
                 if (f.delete()) removed++;
             }
         }
@@ -116,6 +123,78 @@ public final class Migration {
             }
         }
         if (removed > 0) Logs.b("migrate: dropped " + removed + " copied cover file(s)");
+        if (absorbed > 0) Logs.b("migrate: moved " + absorbed + " sidecar cover(s) into audio files");
+    }
+
+    /**
+     * Embeds {@code sidecar} into the audio file that shares its base name, when that file has no
+     * artwork yet. Returns true when something was written.
+     */
+    private static boolean absorbInto(File sidecar) {
+        String name = sidecar.getName();
+        String stem;
+        String mime;
+        if (name.endsWith(".cover.jpg")) {
+            stem = name.substring(0, name.length() - ".cover.jpg".length());
+            mime = "image/jpeg";
+        } else if (name.endsWith(".cover.png")) {
+            stem = name.substring(0, name.length() - ".cover.png".length());
+            mime = "image/png";
+        } else {
+            return false;
+        }
+        File dir = sidecar.getParentFile();
+        File[] kids = dir == null ? null : dir.listFiles();
+        if (kids == null) return false;
+        byte[] art = readAll(sidecar);
+        if (art == null || art.length == 0) return false;
+        for (File k : kids) {
+            if (!k.isFile()) continue;
+            String n = k.getName();
+            int dot = n.lastIndexOf('.');
+            if (dot <= 0 || !n.substring(0, dot).equals(stem)) continue;
+            if (!Paths.isPlayable(k)) continue;
+            if (EmbeddedArt.bytes(k) != null) continue;      // already has artwork
+            String ext = Paths.extOf(n);
+            boolean ok;
+            if ("flac".equals(ext)) {
+                ok = FlacArt.put(k, art, mime);
+            } else if ("mp3".equals(ext)) {
+                Song probe = new Song();
+                probe.file = k;
+                TagText.fill(probe);
+                ok = Tags.writeFull(k, probe.title, probe.artist, art, mime);
+            } else {
+                continue;                                    // format cannot carry artwork
+            }
+            if (ok) {
+                try {
+                    Art.invalidate(k);
+                } catch (Throwable ignored) {
+                    // A stale bitmap would only show the previous picture until the next launch.
+                }
+                Logs.b("migrate: sidecar cover absorbed into " + n);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static byte[] readAll(File f) {
+        java.io.RandomAccessFile raf = null;
+        try {
+            raf = new java.io.RandomAccessFile(f, "r");
+            long len = raf.length();
+            if (len <= 0 || len > 8L * 1024 * 1024) return null;
+            byte[] buf = new byte[(int) len];
+            raf.readFully(buf);
+            return buf;
+        } catch (Exception e) {
+            Logs.e("migrate: read sidecar " + f.getName(), e);
+            return null;
+        } finally {
+            try { if (raf != null) raf.close(); } catch (Exception ignored) { }
+        }
     }
 
     private static void collectSidecars(File dir, java.util.List<File> out) {
