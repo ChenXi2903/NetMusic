@@ -26,24 +26,61 @@ public final class Paths {
 
     private static final String[] BASE_AUDIO = { "mp3", "wav", "flac", "m4a", "m4s", "aac", "ogg", "opus", "wma", "amr", "mka", "ape", "wv" };
     /** Encrypted containers: accepted on import, converted to mp3/m4a before they hit a playlist. */
-    private static final String[] ENCRYPTED = { "ncm" };
+    private static final String[] ENCRYPTED = {
+            "ncm",
+            // QMCv1: fixed table, decodable on device.
+            "qmc0", "qmc2", "qmc3", "qmc6", "qmcflac", "qmcogg",
+            // QMCv2 / KuGou: need a desktop player to recover the key, recognised only.
+            "mflac", "mflac0", "mflach", "mgg", "mgg0", "mgg1", "mggl",
+            "kgm", "kgma", "kgmflac", "kgg", "vpr", "kwm",
+    };
     private static final String[] BASE_VIDEO = { "mp4", "m4v", "mkv", "avi", "mov", "3gp", "webm", "flv", "ts" };
+
+    /** Name of the folder created inside the user-chosen directory. */
+    public static final String DIR_BASE = "NetMusic+";
+    /** SharedPreferences key holding the user-chosen storage directory ("" = private). */
+    public static final String PREF_ROOT = "storage_root";
 
     private static Context app;
     private static File playlists;
     private static File cache;
     private static File covers;
     private static File tmp;
+    private static File base;
 
     private Paths() { }
 
+    /**
+     * Resolves every storage path. Called from {@link App#onCreate()} and again after the user
+     * changes the storage location, so everything downstream sees one consistent set of roots.
+     */
     public static void init(Context c) {
         app = c.getApplicationContext();
-        playlists = new File(app.getFilesDir(), "playlists");
-        cache = new File(app.getFilesDir(), "cache");
+        base = externalBase();
+        File root = base != null ? base : app.getFilesDir();
+        playlists = new File(root, "playlists");
+        cache = new File(root, "cache");
         covers = new File(cache, "covers");
         tmp = new File(app.getCacheDir(), "work");
     }
+
+    /** @return the user-chosen base directory ({@code <chosen>/NetMusic+}) or null for private storage. */
+    private static File externalBase() {
+        String chosen = prefs().getString(PREF_ROOT, "");
+        if (chosen == null || chosen.length() == 0) return null;
+        return new File(chosen, DIR_BASE);
+    }
+
+    /** Storage root currently in use (private files dir when nothing was chosen). */
+    public static File storageBase() {
+        return base != null ? base : app.getFilesDir();
+    }
+
+    /** True when songs live outside the app's private directory. */
+    public static boolean isExternalStorage() { return base != null; }
+
+    /** The private-directory variant of a storage sub-folder, used by the migration. */
+    public static File privateSub(String name) { return new File(app.getFilesDir(), name); }
 
     public static Context ctx() { return app; }
 

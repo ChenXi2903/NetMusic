@@ -220,6 +220,74 @@ public class Main extends android.app.Activity {
         }
     }
 
+    // ------------------------------------------------------------------ storage location
+
+    private static final int REQ_STORAGE = 7002;
+
+    /** Opens the in-app browser so the user can pick where the library should live. */
+    void pickStorageDir() {
+        if (!Perms.hasAllFiles()) {
+            toast("改存储位置需要「所有文件访问权限」");
+            Perms.askAllFiles(this);
+            return;
+        }
+        Intent i = new Intent(this, DirPick.class);
+        try {
+            String start = Paths.isExternalStorage()
+                    ? Paths.storageBase().getParent()
+                    : android.os.Environment.getExternalStorageDirectory().getAbsolutePath();
+            if (start != null) i.putExtra(DirPick.EXTRA_START, start);
+        } catch (Exception e) {
+            Logs.b("storage: no start dir");
+        }
+        try {
+            startActivityForResult(i, REQ_STORAGE);
+        } catch (Exception e) {
+            Logs.e("storage: pick", e);
+            toast("无法打开文件浏览");
+        }
+    }
+
+    private void confirmStorage(final String path) {
+        final java.io.File chosen = new java.io.File(path);
+        Sheets.confirm(this, "迁移存储位置",
+                "将把整个曲库迁移到\n" + path + "\n\n迁移期间会短暂显示进度通知，完成后旧位置的数据会被删除。",
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        Storage.moveTo(Main.this, chosen, new Storage.Done() {
+                            @Override
+                            public void on(boolean ok, String message) {
+                                toast(message);
+                                if (setPage != null) setPage.refresh();
+                                refreshAll();
+                            }
+                        });
+                    }
+                });
+    }
+
+    /** Settings-page entry point for the "还原到私有目录" row. */
+    void confirmRestore() {
+        confirmRestoreStorage();
+    }
+
+    private void confirmRestoreStorage() {        Sheets.confirm(this, "还原到私有目录",
+                "将把曲库迁回应用私有目录，外部目录里的副本会被删除。", new Runnable() {
+                    @Override
+                    public void run() {
+                        Storage.restore(Main.this, new Storage.Done() {
+                            @Override
+                            public void on(boolean ok, String message) {
+                                toast(message);
+                                if (setPage != null) setPage.refresh();
+                                refreshAll();
+                            }
+                        });
+                    }
+                });
+    }
+
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
@@ -256,6 +324,12 @@ public class Main extends android.app.Activity {
             return;
         }
         // Everything else (folder pick / file pick) belongs to the import flow.
+        if (req == REQ_STORAGE) {
+            String path = data.getStringExtra(DirPick.EXTRA_PATH);
+            if (path == null || path.length() == 0) return;
+            confirmStorage(path);
+            return;
+        }
         if (setPage != null && req == setPage.importRequestCode()) {
             setPage.onImportZip(data.getData());
             return;

@@ -458,7 +458,7 @@ public class Detail extends Activity {
     }
 
     private void songMenu(final Song s, View anchor) {
-        final String[] items = { "重命名", "修改作者", "更换封面", "上移", "下移",
+        final String[] items = { "重命名", "修改作者", "更换封面", "分享", "上移", "下移",
                 "添加到下一曲", "移入其他歌单", "删除" };
         Sheets.menu(this, anchor, items, new Sheets.OnIndex() {
             @Override
@@ -475,19 +475,22 @@ public class Detail extends Activity {
                         pickCover();
                         break;
                     case 3:
-                        moveSong(s, -1);
+                        Share.song(Detail.this, s);
                         break;
                     case 4:
-                        moveSong(s, 1);
+                        moveSong(s, -1);
                         break;
                     case 5:
+                        moveSong(s, 1);
+                        break;
+                    case 6:
                         Pl.get().queueNext(s);
                         Ui.toast(Detail.this, "已加入下一曲");
                         break;
-                    case 6:
+                    case 7:
                         moveToPlaylist(s);
                         break;
-                    case 7:
+                    case 8:
                         Sheets.confirm(Detail.this, "删除歌曲",
                                 "确定要从歌单中删除「" + s.displayTitle() + "」吗？", new Runnable() {
                                     @Override

@@ -130,6 +130,20 @@ public final class Lib {
         scanIncremental(null);
     }
 
+    /**
+     * Drops every in-memory view of the library so the next scan rebuilds it from the current
+     * {@link Paths} roots. Called after the storage location changes; without this the old
+     * {@code Song} objects (pointing into the previous directory) would leak into the UI.
+     */
+    public synchronized void resetForStorage() {
+        playlists.clear();
+        cacheEntries.clear();
+        songOrder.clear();
+        playlistOrder = new ArrayList<>();
+        scannedAt = 0;
+        Logs.b("lib: reset for storage change -> " + Paths.storageBase().getAbsolutePath());
+    }
+
     /** Publishes every playlist immediately, then fills in tags one song at a time. */
     private void scanIncremental(ScanListener listener) {
         if (scanning) return;

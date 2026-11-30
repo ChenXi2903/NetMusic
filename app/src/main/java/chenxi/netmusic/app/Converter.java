@@ -33,8 +33,14 @@ public final class Converter {
                 Logs.v("convert: ncm ok " + raw.getName());
                 return adopt(raw, dir, Paths.baseOf(wanted.getName()));
             }
-            if (ext.startsWith("qmc") || "mflac".equals(ext) || "mgg".equals(ext)) {
-                return Qmc.decrypt(tmp, dir, Paths.baseOf(wanted.getName()));
+            if (Paths.isEncrypted(tmp.getName())) {
+                // NCM keeps its original decoder; everything else goes through Qmc, which decodes
+                // QMCv1 on device and reports QMCv2 / KuGou containers as unsupported.
+                File out = Qmc.decrypt(tmp, dir, Paths.baseOf(wanted.getName()));
+                if (out == null) {
+                    Logs.b("convert: " + ext + " not supported " + tmp.getName());
+                }
+                return out;
             }
             if (Paths.isVideo(ext)) {
                 File out = new File(dir, Paths.baseOf(wanted.getName()) + ".m4a");

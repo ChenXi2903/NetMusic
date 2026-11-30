@@ -115,6 +115,20 @@ public class SetPage extends ScrollView {
         logRow("所有日志", Logs.verboseFile());
 
         section("数据");
+        row("存储位置", storageText(), new Runnable() {
+            @Override
+            public void run() {
+                host.pickStorageDir();
+            }
+        });
+        if (Paths.isExternalStorage()) {
+            row("还原到私有目录", "把曲库迁回应用内部存储", new Runnable() {
+                @Override
+                public void run() {
+                    host.confirmRestore();
+                }
+            });
+        }
         row("导出配置", "把歌单、歌曲与设置打包成 zip", new Runnable() {
             @Override
             public void run() {
@@ -137,7 +151,6 @@ public class SetPage extends ScrollView {
             }
         });
         link("项目地址", Update.PROJECT_URL, Update.PROJECT_URL);
-        row("存储位置", "应用私有目录 /files/playlists", null);
         row("歌单上限", Lib.get(host).playlists().size() + " / " + (Paths.MAX_PLAYLISTS + 2), null);
         row("设计说明", "全部界面自绘，无第三方库", null);
     }
@@ -500,6 +513,13 @@ public class SetPage extends ScrollView {
         } catch (Exception e) {
             host.toast("没有可用的分享应用");
         }
+    }
+
+    /** Where the library currently lives, shown on the storage row. */
+    private String storageText() {
+        String where = Storage.currentLocation();
+        if (Paths.isExternalStorage()) return where + " · 点击更改";
+        return where + " · 点击改到外置目录";
     }
 
     private String modeText() {

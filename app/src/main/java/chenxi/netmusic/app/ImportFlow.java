@@ -33,91 +33,32 @@ public final class ImportFlow {
 
     private ImportFlow() { }
 
-    // ------------------------------------------------------------------ progress dialog
+    // ------------------------------------------------------------------ progress (background)
 
-    private static Activity progHost;
-    private static AlertDialog dlg;
-    private static TextView dlgDetail;
-    private static ProgressBar dlgBar;
     private static long lastPaint;
     private static String lastText;
 
+    /**
+     * Imports used to block the UI with a modal dialog. They now report into the notification shade
+     * ({@link Tasks}) so the user can keep browsing while a folder is copied.
+     */
     static void showProgress(Activity host, String title) {
-        dismissProgress();
-        progHost = host;
-        LinearLayout box = new LinearLayout(host);
-        box.setOrientation(LinearLayout.VERTICAL);
-        int pad = Ui.dp(20);
-        box.setPadding(pad, pad, pad, pad);
-
-        TextView head = Ui.bold(host, title, 17, Ui.TEXT);
-        box.addView(head);
-
-        dlgDetail = Ui.text(host, "准备中…", 13, Ui.DIM);
-        LinearLayout.LayoutParams dp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        dp.topMargin = Ui.dp(10);
-        box.addView(dlgDetail, dp);
-
-        dlgBar = new ProgressBar(host, null, android.R.attr.progressBarStyleHorizontal);
-        if (dlgBar.getIndeterminateDrawable() != null) {
-            dlgBar.getIndeterminateDrawable().setColorFilter(Ui.ACCENT, PorterDuff.Mode.SRC_IN);
-        }
-        if (dlgBar.getProgressDrawable() != null) {
-            dlgBar.getProgressDrawable().setColorFilter(Ui.ACCENT, PorterDuff.Mode.SRC_IN);
-        }
-        dlgBar.setIndeterminate(true);
-        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(6));
-        bp.topMargin = Ui.dp(14);
-        box.addView(dlgBar, bp);
-
-        AlertDialog.Builder b = new AlertDialog.Builder(host);
-        b.setView(box);
-        b.setCancelable(false);
-        dlg = b.create();
-        try {
-            dlg.show();
-        } catch (Exception e) {
-            dlg = null;
-        }
+        Tasks.begin(host.getApplicationContext(), title);
     }
 
     /** Thread safe: repaint at most every 100 ms so copying stays fast. */
     static void paint(final String text, final int done, final int total) {
-        final Activity host = progHost;
-        if (host == null) return;
         long now = System.currentTimeMillis();
         if (now - lastPaint < 100) return;
         lastPaint = now;
         lastText = text;
-        host.runOnUiThread(new Runnable() {
-            @Override
-            public void run() {
-                if (dlgDetail == null || dlgBar == null) return;
-                if (text != null) dlgDetail.setText(text);
-                if (total > 0) {
-                    if (dlgBar.isIndeterminate()) dlgBar.setIndeterminate(false);
-                    dlgBar.setMax(total);
-                    dlgBar.setProgress(done);
-                }
-            }
-        });
+        Tasks.progress(text, done, total);
     }
 
     static void dismissProgress() {
-        if (dlg != null) {
-            try {
-                dlg.dismiss();
-            } catch (Exception ignored) {
-            }
-        }
-        dlg = null;
-        dlgDetail = null;
-        dlgBar = null;
+        Tasks.finish(lastText);
         lastText = null;
         lastPaint = 0;
-        progHost = null;
     }
 
     // ------------------------------------------------------------------ entry points
@@ -156,8 +97,97 @@ public final class ImportFlow {
         }
     }
 
-    public static void importFilesInto(Main host, Playlist p) {
-        pendingPlaylistKey = p == null ? null : p.key;
+    /** Music apps whose download folders can be imported in one tap. */
+    private static final String[] MUSIC_APP_NAMES = { "网易云音乐" };
+    private static final String[] MUSIC_APP_PATHS = {
+            "Download/netease/cloudmusic/Music",
+    };
+
+    /**
+     * Imports the download folder of a music app. Needs full storage access because those folders
+     * live outside the app sandbox; without it the user is sent to the permission screen instead of
+     * seeing an empty file picker.
+     */
+    public static void pickMusicAppDir(final Main host) {
+        if (!Perms.hasAllFiles()) {
+            host.toast("读取音乐软件目录需要「所有文件访问权限」");
+            Perms.askAllFiles(host);
+            return;
+        }
+        Sheets.choice(host, "从音乐软件目录导入", MUSIC_APP_NAMES, new Sheets.OnIndex() {
+            @Override
+            public void on(int index) {
+                if (index < 0 || index >= MUSIC_APP_PATHS.length) return;
+                File root;
+                try {
+                    root = new File(android.os.Environment.getExternalStorageDirectory(),
+                            MUSIC_APP_PATHS[index]);
+                } catch (Exception e) {
+                    host.toast("无法访问公共存储");
+                    return;
+                }
+                if (!root.isDirectory()) {
+                    host.toast("没有找到" + MUSIC_APP_NAMES[index] + "的下载目录");
+                    Logs.b("import app: missing " + root.getAbsolutePath());
+                    return;
+                }
+                promptAndImportDir(host, root, MUSIC_APP_NAMES[index]);
+            }
+        });
+    }
+
+    /** Asks for a playlist name and copies {@code root} into it on a worker thread. */
+    private static void promptAndImportDir(final Main host, final File root, String defaultName) {
+        Sheets.prompt(host, "歌单名称", defaultName, false, new Sheets.OnText() {
+            @Override
+            public void on(String text) {
+                Playlist p = Lib.get(host).openOrCreate(text);
+                if (p == null) {
+                    host.toast("无法创建歌单：名称不合法、重名或已达数量上限");
+                    return;
+                }
+                startDirImport(host, root, p);
+            }
+        });
+    }
+
+    /** Copies a directory tree into {@code p} with background progress. */
+    private static void startDirImport(final Main host, final File root, final Playlist p) {
+        Logs.b("import dir: target=" + p.key + " root=" + root.getAbsolutePath());
+        showProgress(host, "正在导入歌单");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                int count = 0;
+                String error = null;
+                try {
+                    count = importDir(root, p);
+                } catch (Exception e) {
+                    Logs.e("import dir", e);
+                    error = e.getClass().getSimpleName();
+                } finally {
+                    final int doneCount = count;
+                    final String err = error;
+                    host.runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            dismissProgress();
+                            if (err != null) {
+                                host.toast("导入中断：" + err + "，已加入 " + doneCount + " 首");
+                            } else if (doneCount == 0) {
+                                host.toast("没有找到可导入的音频");
+                            } else {
+                                host.toast("导入完成，共 " + doneCount + " 首");
+                            }
+                            host.rescan(null);
+                        }
+                    });
+                }
+            }
+        }, "import-dir").start();
+    }
+
+    public static void importFilesInto(Main host, Playlist p) {        pendingPlaylistKey = p == null ? null : p.key;
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType("*/*");
@@ -232,48 +262,7 @@ public final class ImportFlow {
                 host.toast("这个目录已经不存在了");
                 return;
             }
-            Sheets.prompt(host, "歌单名称", root.getName(), false, new Sheets.OnText() {
-                @Override
-                public void on(String text) {
-                    final Playlist p = Lib.get(host).openOrCreate(text);
-                    if (p == null) {
-                        host.toast("无法创建歌单：名称不合法、重名或已达数量上限");
-                        return;
-                    }
-                    Logs.b("import dir: target=" + p.key + " root=" + root.getAbsolutePath());
-                    showProgress(host, "正在导入歌单");
-                    new Thread(new Runnable() {
-                        @Override
-                        public void run() {
-                            int count = 0;
-                            String error = null;
-                            try {
-                                count = importDir(root, p);
-                            } catch (Exception e) {
-                                Logs.e("import dir", e);
-                                error = e.getClass().getSimpleName();
-                            } finally {
-                                final int done = count;
-                                final String err = error;
-                                host.runOnUiThread(new Runnable() {
-                                    @Override
-                                    public void run() {
-                                        dismissProgress();
-                                        if (err != null) {
-                                            host.toast("导入中断：" + err + "，已加入 " + done + " 首");
-                                        } else if (done == 0) {
-                                            host.toast("没有找到可导入的音频");
-                                        } else {
-                                            host.toast("导入完成，共 " + done + " 首");
-                                        }
-                                        host.rescan(null);
-                                    }
-                                });
-                            }
-                        }
-                    }, "import-dir").start();
-                }
-            });
+            promptAndImportDir(host, root, root.getName());
         } else if (reqCode == REQ_FILES) {
             Playlist p = pendingPlaylistKey == null ? null : Lib.get(host).byKey(pendingPlaylistKey);
             if (p == null) return;

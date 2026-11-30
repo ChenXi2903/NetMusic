@@ -263,13 +263,16 @@ public class ListPage extends LinearLayout {
     }
 
     private void showAddMenu(View anchor) {
-        Sheets.menu(host, anchor, new String[] { "从文件夹导入", "手动创建" }, new Sheets.OnIndex() {
-            @Override
-            public void on(int index) {
-                if (index == 0) ImportFlow.pickFolder(host);
-                else createManual();
-            }
-        });
+        Sheets.menu(host, anchor,
+                new String[] { "从文件夹导入", "从音乐软件目录导入", "手动创建" },
+                new Sheets.OnIndex() {
+                    @Override
+                    public void on(int index) {
+                        if (index == 0) ImportFlow.pickFolder(host);
+                        else if (index == 1) ImportFlow.pickMusicAppDir(host);
+                        else createManual();
+                    }
+                });
     }
 
     private void createManual() {
@@ -292,14 +295,16 @@ public class ListPage extends LinearLayout {
     }
 
     private void showItemMenu(View anchor, final Playlist p) {
-        Sheets.menu(host, anchor, new String[] { "重命名", "调整顺序", "删除歌单" }, new Sheets.OnIndex() {
-            @Override
-            public void on(int index) {
-                if (index == 0) rename(p);
-                else if (index == 1) move(p);
-                else deleteOne(p);
-            }
-        });
+        Sheets.menu(host, anchor, new String[] { "分享歌单", "重命名", "调整顺序", "删除歌单" },
+                new Sheets.OnIndex() {
+                    @Override
+                    public void on(int index) {
+                        if (index == 0) Share.playlist(host, p);
+                        else if (index == 1) rename(p);
+                        else if (index == 2) move(p);
+                        else deleteOne(p);
+                    }
+                });
     }
 
     private void rename(final Playlist p) {
