@@ -145,6 +145,26 @@ public final class Paths {
         return i <= 0 ? name : name.substring(0, i);
     }
 
+    /**
+     * Splits "作曲者1 作曲者2 - 歌名" into {artist, title}.
+     *
+     * <p>NetEase Cloud Music (and a few other downloaders) name files that way: the composers,
+     * then a hyphen padded with spaces on both sides, then the song name. The rule only fires on a
+     * single " - " with something on both sides, so ordinary names like "A-B" or "Track - 01 - x"
+     * stay untouched in the sense that the first separator wins and the rest stays with the title.
+     *
+     * @return {artist, title}, or null when the name does not follow that shape
+     */
+    public static String[] splitArtistTitle(String base) {
+        if (base == null) return null;
+        int at = base.indexOf(" - ");
+        if (at <= 0 || at + 3 >= base.length()) return null;
+        String artist = base.substring(0, at).trim();
+        String title = base.substring(at + 3).trim();
+        if (artist.length() == 0 || title.length() == 0) return null;
+        return new String[] { artist, title };
+    }
+
     /** Name-only check: a SAF document is a cursor row, not a file on disk. */
     public static boolean isSupportedName(String name) {
         if (name == null || name.length() == 0 || name.startsWith(".")) return false;

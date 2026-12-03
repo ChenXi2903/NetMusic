@@ -37,11 +37,18 @@ public final class Song {
 
     public String displayTitle() {
         if (title != null && title.trim().length() > 0) return title.trim();
-        return file == null ? "" : Paths.baseOf(file.getName());
+        if (file == null) return "";
+        String base = Paths.baseOf(file.getName());
+        String[] split = Paths.splitArtistTitle(base);
+        return split == null ? base : split[1];
     }
 
     public String displayArtist() {
         if (artist != null && artist.trim().length() > 0) return artist.trim();
+        if (file != null) {
+            String[] split = Paths.splitArtistTitle(Paths.baseOf(file.getName()));
+            if (split != null) return split[0];
+        }
         return "None";
     }
 

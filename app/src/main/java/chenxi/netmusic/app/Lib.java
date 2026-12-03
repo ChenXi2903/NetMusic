@@ -463,7 +463,10 @@ public final class Lib {
             s.title = Json.str(m, "t", null);
             s.artist = Json.str(m, "a", null);
             s.durationMs = Json.lng(m, "d", 0);
-            s.needsMeta = false;
+            // A cache row written before the tag reader improved (or for a file whose tags were
+            // unreadable) has no title/artist. Treat it as stale so one rescan fixes the list
+            // instead of showing "None" until the file changes.
+            s.needsMeta = s.title == null || s.artist == null;
         } else {
             s.needsMeta = true;
         }
@@ -867,9 +870,9 @@ public final class Lib {
             }
             return null;
         }
-        // "已导入歌曲" holds the only copy of every song: deleting there would wipe the audio and
-        // every pointer that references it. Deleting a pointer from a normal playlist is fine.
-        if (p != null && p.isImported()) return "「已导入歌曲」是音频库，这里不能删除";
+        // No hard block for "已导入歌曲": deleting a song you no longer want is a normal thing to
+        // do, and that list is where the audio actually lives. Callers warn first (see
+        // Detail.deleteSongConfirmed) because this branch also drops every pointer to the file.
         if (!s.file.delete()) return "删除失败";
         deleteSidecar(s.file);
         Art.invalidate(s.file);

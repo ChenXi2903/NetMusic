@@ -492,23 +492,40 @@ public class Detail extends Activity {
                         moveToPlaylist(s);
                         break;
                     case 8:
-                        Sheets.confirm(Detail.this, "删除歌曲",
-                                "确定要从歌单中删除「" + s.displayTitle() + "」吗？", new Runnable() {
-                                    @Override
-                                    public void run() {
-                                        String err = lib.deleteSong(playlist, s);
-                                        if (err != null) {
-                                            Ui.toast(Detail.this, err);
-                                            return;
-                                        }
-                                        playlist = lib.byKey(playlist.key);
-                                        rebuild();
-                                    }
-                                });
+                        deleteSongConfirmed(s);
                         break;
                     default:
                         break;
                 }
+            }
+        });
+    }
+
+    /** Deletes one song, spelling out what will actually disappear. */
+    private void deleteSongConfirmed(final Song s) {
+        String name = "「" + s.displayTitle() + "」";
+        String msg;
+        String title;
+        if (s.link != null) {
+            title = "从歌单移除";
+            msg = "只从本歌单移除" + name + "，音频文件仍保留在「已导入歌曲」。";
+        } else if (playlist != null && playlist.isImported()) {
+            title = "删除歌曲";
+            msg = "这会删除音频文件本身" + name + "，并从所有歌单里一并移除。删除后无法恢复。";
+        } else {
+            title = "删除歌曲";
+            msg = "这会删除音频文件" + name + "，并从所有歌单里一并移除。删除后无法恢复。";
+        }
+        Sheets.confirm(this, title, msg, new Runnable() {
+            @Override
+            public void run() {
+                String err = lib.deleteSong(playlist, s);
+                if (err != null) {
+                    Ui.toast(Detail.this, err);
+                    return;
+                }
+                playlist = lib.byKey(playlist.key);
+                rebuild();
             }
         });
     }
@@ -650,7 +667,17 @@ public class Detail extends Activity {
 
     private void deleteSelected() {
         final List<Song> copy = new ArrayList<>(selected);
-        Sheets.confirm(this, "删除歌曲", "确定删除所选的 " + copy.size() + " 首歌吗？", new Runnable() {
+        boolean anyAudio = false;
+        for (Song s : copy) {
+            if (s.link == null) {
+                anyAudio = true;
+                break;
+            }
+        }
+        String msg = anyAudio
+                ? "确定删除所选的 " + copy.size() + " 首歌吗？其中含音频文件本身的条目会从所有歌单一并移除，无法恢复。"
+                : "确定把所选的 " + copy.size() + " 首从本歌单移除吗？音频文件会保留在「已导入歌曲」。";
+        Sheets.confirm(this, "删除歌曲", msg, new Runnable() {
             @Override
             public void run() {
                 int fail = 0;

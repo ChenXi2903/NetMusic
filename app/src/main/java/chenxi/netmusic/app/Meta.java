@@ -41,6 +41,15 @@ public final class Meta {
             // Some ROMs answer null for flac / ogg tags; read them out of the container instead of
             // showing the file name and "None" forever.
             if (s.title == null || s.artist == null) TagText.fill(s);
+            // Still nothing? NetEase-style names ("作曲者1 作曲者2 - 歌名") carry both fields, so use
+            // the name instead of leaving "None" in the list.
+            if (s.title == null || s.artist == null) {
+                String[] split = Paths.splitArtistTitle(Paths.baseOf(s.file.getName()));
+                if (split != null) {
+                    if (s.title == null) s.title = split[1];
+                    if (s.artist == null) s.artist = split[0];
+                }
+            }
         } catch (Exception e) {
             // Unreadable / unsupported file: fall back to file name, no cover.
             Logs.b("meta: unreadable " + s.file.getName() + " (" + e.getClass().getSimpleName() + ")");
