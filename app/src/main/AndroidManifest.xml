@@ -1,8 +1,8 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="chenxi.netmusic.app"
-    android:versionCode="8"
-    android:versionName="1.7">
+    android:versionCode="9"
+    android:versionName="1.8">
 
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
@@ -49,27 +49,27 @@
             android:exported="true"
             android:excludeFromRecents="true"
             android:theme="@android:style/Theme.Material.NoActionBar">
-            <intent-filter android:label="鍔犲叆姝屽崟">
+            <intent-filter android:label="加入歌单">
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="audio/*" />
             </intent-filter>
-            <intent-filter android:label="鍔犲叆姝屽崟">
+            <intent-filter android:label="加入歌单">
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="video/*" />
             </intent-filter>
-            <intent-filter android:label="鍔犲叆姝屽崟">
+            <intent-filter android:label="加入歌单">
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="application/octet-stream" />
             </intent-filter>
-            <intent-filter android:label="鍔犲叆姝屽崟">
+            <intent-filter android:label="加入歌单">
                 <action android:name="android.intent.action.SEND_MULTIPLE" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="audio/*" />
             </intent-filter>
-            <intent-filter android:label="鍔犲叆姝屽崟">
+            <intent-filter android:label="加入歌单">
                 <action android:name="android.intent.action.SEND_MULTIPLE" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="video/*" />

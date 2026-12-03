@@ -9,12 +9,18 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
 
-/** Playback engine: queue, three play modes, "play next" stack, sleep timer. */
+/** Playback engine: queue, three play modes, "play next" stack, sleep timer, audio focus. */
 public final class Pl {
 
     public static final int MODE_SINGLE = 0;
     public static final int MODE_LIST = 1;
     public static final int MODE_SHUFFLE = 2;
+
+    /** Setting key: pause when headphones are unplugged or the Bluetooth route disappears. */
+    public static final String PREF_PAUSE_ON_UNPLUG = "pause_on_unplug";
+
+    /** Volume kept while the system ducks us under a navigation prompt or a notification tone. */
+    private static final float DUCK_VOLUME = 0.2f;
 
     public interface Listener {
         void onSong(Song song);
@@ -61,6 +67,13 @@ public final class Pl {
     private boolean sleepExitApp;
     private boolean stopPending;
     public Runnable exitHook;
+
+    /** Audio focus owner; created on first playback so a launch without music costs nothing. */
+    private Focus focus;
+    /** True while the system asked us to play quietly instead of stopping. */
+    private boolean ducked;
+    /** Set when a transient focus loss paused us, so the matching GAIN resumes exactly that. */
+    private boolean resumeOnFocusGain;
 
     /**
      * Progress heartbeat. It keeps running while a track is loaded (not only while the internal
@@ -270,8 +283,12 @@ public final class Pl {
                     }
                     prepared = true;
                     consecutiveErrors = 0;
+                    // A track prepared while the system is ducking us must come up quiet rather
+                    // than at full volume for the length of the prompt.
+                    if (ducked) applyDuck(true);
                     if (startNow) {
                         try {
+                            acquireFocus();
                             m.start();
                             playing = true;
                             PlayService.ensure(Pl.this);
@@ -327,7 +344,11 @@ public final class Pl {
             if (mp.isPlaying()) {
                 mp.pause();
                 playing = false;
+                // An explicit pause is the user's answer to "stay quiet"; a later focus gain must
+                // not start the music again behind their back.
+                resumeOnFocusGain = false;
             } else {
+                acquireFocus();
                 mp.start();
                 playing = true;
                 PlayService.ensure(this);
@@ -462,6 +483,7 @@ public final class Pl {
 
     public void stop() {
         playing = false;
+        releaseFocus();
         releasePlayer();
         prepared = false;
         ui.removeCallbacks(ticker);
@@ -575,6 +597,7 @@ public final class Pl {
         if (sleepAfterTrack || stopPending) {
             stopPending = false;
             playing = false;
+            releaseFocus();
             releasePlayer();
             fireState();
             if (sleepExitApp && exitHook != null) exitHook.run();
@@ -597,6 +620,138 @@ public final class Pl {
             return;
         }
         next();
+    }
+
+    // ------------------------------------------------------------------ audio focus / routing
+
+    /**
+     * Lazily builds the focus owner. {@link App#get()} is null very early in process start and in
+     * unit-test stand-ins, so a missing context simply means "play without focus" instead of a
+     * crash on the first tap.
+     */
+    private Focus focus() {
+        if (focus == null) {
+            android.content.Context c = App.get();
+            if (c == null) return null;
+            focus = new Focus(c, new Focus.Sink() {
+                @Override
+                public void onFocusLost() {
+                    Logs.b("focus: lost");
+                    resumeOnFocusGain = false;
+                    if (ducked) {
+                        ducked = false;
+                        applyDuck(false);
+                    }
+                    pauseForSystem("focus lost");
+                }
+
+                @Override
+                public void onFocusTransientLoss() {
+                    Logs.b("focus: transient loss");
+                    // Only a track that was actually audible earns an automatic resume; a user who
+                    // had already paused must not be started by the phone call ending.
+                    resumeOnFocusGain = isPlaying();
+                    pauseForSystem("focus transient");
+                }
+
+                @Override
+                public void onFocusDuck() {
+                    Logs.b("focus: duck");
+                    ducked = true;
+                    applyDuck(true);
+                }
+
+                @Override
+                public void onFocusGain() {
+                    Logs.b("focus: gain");
+                    if (ducked) {
+                        ducked = false;
+                        applyDuck(false);
+                    }
+                    if (resumeOnFocusGain) {
+                        resumeOnFocusGain = false;
+                        resumeFromFocusGain();
+                    }
+                }
+            }, ui);
+        }
+        return focus;
+    }
+
+    /** Requests focus for a start; playback proceeds even when the system refuses. */
+    private void acquireFocus() {
+        Focus f = focus();
+        if (f != null) f.request();
+    }
+
+    private void releaseFocus() {
+        if (focus != null) focus.abandon();
+        resumeOnFocusGain = false;
+        if (ducked) {
+            ducked = false;
+            applyDuck(false);
+        }
+    }
+
+    /** Pause caused by the system, not by the user: keeps {@link #current} and the queue intact. */
+    private void pauseForSystem(String why) {
+        boolean wasAudible = false;
+        try {
+            if (mp != null && prepared && mp.isPlaying()) {
+                mp.pause();
+                wasAudible = true;
+            }
+        } catch (Exception ignored) {
+        }
+        if (playing || wasAudible) {
+            playing = false;
+            Logs.b("play: paused by system (" + why + ")");
+            fireState();
+        }
+    }
+
+    private void resumeFromFocusGain() {
+        if (mp == null || !prepared) return;
+        try {
+            mp.start();
+            playing = true;
+            PlayService.ensure(this);
+            resumeTicker();
+            fireState();
+        } catch (Exception e) {
+            // A player that was released between the pause and the gain simply stays paused.
+            Logs.b("focus: resume failed (" + e.getClass().getSimpleName() + ")");
+            playing = false;
+        }
+    }
+
+    /** MediaPlayer volume, re-applied to every new instance while {@link #ducked} is set. */
+    private void applyDuck(boolean on) {
+        float v = on ? DUCK_VOLUME : 1f;
+        try {
+            if (mp != null) mp.setVolume(v, v);
+        } catch (Exception ignored) {
+        }
+    }
+
+    /**
+     * The output route vanished: headphones unplugged, Bluetooth headset disconnected, USB DAC
+     * removed. Android broadcasts {@code ACTION_AUDIO_BECOMING_NOISY} for exactly this; continuing
+     * would blast the song out of the speaker. The preference lets the user opt out.
+     */
+    public void onAudioRouteLost() {
+        boolean pause;
+        try {
+            pause = Paths.prefs().getBoolean(PREF_PAUSE_ON_UNPLUG, true);
+        } catch (Throwable t) {
+            pause = true;
+        }
+        if (!pause) {
+            Logs.b("route lost: ignored by preference");
+            return;
+        }
+        resumeOnFocusGain = false;
+        pauseForSystem("route lost");
     }
 
     // ------------------------------------------------------------------ sleep timer

@@ -5,9 +5,12 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.graphics.drawable.Icon;
+import android.media.AudioManager;
 import android.media.MediaMetadata;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
@@ -29,6 +32,13 @@ public class PlayService extends Service {
     private static PlayService inst;
 
     private MediaSession session;
+
+    /**
+     * {@code ACTION_AUDIO_BECOMING_NOISY} arrives when the output route disappears mid-track
+     * (headphones unplugged, Bluetooth headset switched off, USB DAC removed). The service is the
+     * right owner for it: it lives exactly as long as playback does, so no receiver leaks.
+     */
+    private BroadcastReceiver noisyReceiver;
 
     /** Cover of {@link #artSong}, kept only while that song is the one the system shows. */
     private android.graphics.Bitmap artBitmap;
@@ -83,9 +93,37 @@ public class PlayService extends Service {
         inst = this;
         createChannel();
         setupSession();
+        registerNoisyReceiver();
         Pl.get().addListener(listener);
         startForeground(NOTIF_ID, build());
         sync();
+    }
+
+    private void registerNoisyReceiver() {
+        noisyReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                if (intent == null) return;
+                if (!AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) return;
+                Logs.b("service: audio route lost");
+                Pl.get().onAudioRouteLost();
+            }
+        };
+        IntentFilter filter = new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                // Target 34 requires an explicit export flag; this is a protected system
+                // broadcast, so NOT_EXPORTED is both correct and accepted.
+                registerReceiver(noisyReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                registerReceiver(noisyReceiver, filter);
+            }
+        } catch (Exception e) {
+            // Playback must survive a refused registration; the user just keeps hearing the
+            // speaker when the headphones come out.
+            Logs.b("service: noisy receiver not registered (" + e.getClass().getSimpleName() + ")");
+            noisyReceiver = null;
+        }
     }
 
     @Override
@@ -106,6 +144,13 @@ public class PlayService extends Service {
     @Override
     public void onDestroy() {
         Pl.get().removeListener(listener);
+        if (noisyReceiver != null) {
+            try {
+                unregisterReceiver(noisyReceiver);
+            } catch (Exception ignored) {
+            }
+            noisyReceiver = null;
+        }
         if (session != null) {
             session.setActive(false);
             session.release();

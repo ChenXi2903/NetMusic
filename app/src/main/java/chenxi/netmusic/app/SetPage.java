@@ -73,6 +73,15 @@ public class SetPage extends ScrollView {
                 refresh();
             }
         });
+        row("拔出耳机 / 断开蓝牙", unplugText(), new Runnable() {
+            @Override
+            public void run() {
+                boolean now = Paths.prefs().getBoolean(Pl.PREF_PAUSE_ON_UNPLUG, true);
+                Paths.prefs().edit().putBoolean(Pl.PREF_PAUSE_ON_UNPLUG, !now).apply();
+                host.toast(now ? "已改为：继续用扬声器播放" : "已改为：拔出耳机就暂停");
+                refresh();
+            }
+        });
 
         section("权限与后台");
         row("通知权限", Perms.notificationsText(host), new Runnable() {
@@ -533,6 +542,11 @@ public class SetPage extends ScrollView {
         if (m == Pl.MODE_SINGLE) return "单曲循环";
         if (m == Pl.MODE_SHUFFLE) return "随机播放";
         return "列表循环";
+    }
+
+    /** True = pause when the headphones come out; false = keep playing on the speaker. */
+    private String unplugText() {
+        return Paths.prefs().getBoolean(Pl.PREF_PAUSE_ON_UNPLUG, true) ? "自动暂停播放" : "继续播放";
     }
 
     private String sleepText() {
