@@ -78,7 +78,9 @@ public final class Update {
             try {
                 String line;
                 while ((line = r.readLine()) != null) {
-                    String t = line.trim();
+                    // Editors and Windows clients like to prepend a BOM; without stripping it the
+                    // value becomes "\uFEFF1.7" and the comparison silently reports "up to date".
+                    String t = line.replace("\uFEFF", "").trim();
                     if (t.length() > 0 && t.charAt(0) != '#') return t;
                 }
             } finally {
