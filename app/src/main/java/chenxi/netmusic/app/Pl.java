@@ -46,6 +46,13 @@ public final class Pl {
     private boolean playing;
     private Song current;
     private Playlist pending;
+    /**
+     * How many tracks in a row failed to open. Without a ceiling, one corrupt playlist made the
+     * player walk the whole queue at 600 ms per file, toasting non-stop; after this many misses we
+     * stop and let the user decide.
+     */
+    private int consecutiveErrors;
+    private static final int MAX_CONSECUTIVE_ERRORS = 3;
 
     // sleep timer
     private long sleepDeadline;
@@ -146,6 +153,7 @@ public final class Pl {
 
     public void playFrom(Playlist p, int startIndex) {
         if (p == null) return;
+        consecutiveErrors = 0;
         List<Song> songs = p.ordered();
         if (songs.isEmpty()) return;
         if (startIndex < 0) startIndex = 0;
@@ -226,6 +234,20 @@ public final class Pl {
                     } catch (Throwable ignored) { }
                     playing = false;
                     fireState();
+                    consecutiveErrors++;
+                    if (consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
+                        Logs.b("play: giving up after " + consecutiveErrors + " failures");
+                        try {
+                            android.content.Context c = App.get();
+                            if (c != null) {
+                                android.widget.Toast.makeText(c, "连续 " + consecutiveErrors
+                                                + " 首无法播放，已停止",
+                                        android.widget.Toast.LENGTH_SHORT).show();
+                            }
+                        } catch (Throwable ignored) { }
+                        stop();
+                        return true;
+                    }
                     ui.postDelayed(new Runnable() {
                         @Override
                         public void run() {
@@ -247,6 +269,7 @@ public final class Pl {
                         return;
                     }
                     prepared = true;
+                    consecutiveErrors = 0;
                     if (startNow) {
                         try {
                             m.start();
@@ -294,6 +317,8 @@ public final class Pl {
     }
 
     public void toggle() {
+        // An explicit press is the user's answer to "连续 N 首无法播放" — allow another attempt.
+        consecutiveErrors = 0;
         if (mp == null) {
             if (current != null) startAt(index);
             return;

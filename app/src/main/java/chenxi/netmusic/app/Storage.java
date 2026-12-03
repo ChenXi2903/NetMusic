@@ -107,6 +107,18 @@ public final class Storage {
                 } catch (Exception e) {
                     Logs.e("storage: move to " + targetBase.getAbsolutePath(), e);
                     error = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+                    // A half-copied target made every later attempt fail the file/byte check, so
+                    // the user had to clear the folder by hand. Drop what we wrote and keep the
+                    // source library exactly as it was.
+                    try {
+                        if (!isInside(sourceBase, targetBase) && !isInside(targetBase, sourceBase)) {
+                            Lib.deleteRecursive(new File(targetBase, "playlists"));
+                            Lib.deleteRecursive(new File(targetBase, "cache"));
+                            Logs.b("storage: rolled back partial copy at " + targetBase);
+                        }
+                    } catch (Exception cleanup) {
+                        Logs.e("storage: rollback " + targetBase.getAbsolutePath(), cleanup);
+                    }
                 }
                 final String err = error;
                 final boolean ok = err == null;

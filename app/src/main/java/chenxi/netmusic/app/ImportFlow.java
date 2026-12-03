@@ -549,11 +549,17 @@ public final class ImportFlow {
         }
     }
 
-    /** Copies one file system file through conversion into the library and drops a pointer. */
+    /**
+     * Copies one file system file through conversion into the library and drops a pointer.
+     *
+     * <p>The scratch name is unique per call: a shared {@code incoming.bin} let two imports that
+     * ran at the same time trample each other's bytes.
+     */
     public static String copyFromFile(File src, File dir) {
         if (src == null || !src.isFile() || !src.canRead()) return null;
         String base = Paths.sanitizeFileName(Paths.baseOf(src.getName()));
-        File tmp = new File(Paths.workDir(), "incoming.bin");
+        String scratch = "incoming-" + System.nanoTime();
+        File tmp = new File(Paths.workDir(), scratch + ".bin");
         try {
             Paths.mk(Paths.workDir());
             Lib.copyFile(src, tmp);
@@ -563,7 +569,7 @@ public final class ImportFlow {
                 Logs.b("import: unknown content " + src.getName());
                 return null;
             }
-            File named = new File(Paths.workDir(), "incoming." + ext);
+            File named = new File(Paths.workDir(), scratch + "." + ext);
             if (!tmp.renameTo(named)) {
                 Lib.copyFile(tmp, named);
                 tmp.delete();
@@ -585,6 +591,12 @@ public final class ImportFlow {
             return null;
         } finally {
             if (tmp.exists()) tmp.delete();
+            File[] leftovers = Paths.workDir().listFiles();
+            if (leftovers != null) {
+                for (File f : leftovers) {
+                    if (f.getName().startsWith(scratch)) f.delete();
+                }
+            }
         }
     }
 
@@ -665,7 +677,8 @@ public final class ImportFlow {
         String name = displayName(cr, uri);
         if (name == null || name.length() == 0) name = "audio_" + System.currentTimeMillis();
         String base = Paths.sanitizeFileName(Paths.baseOf(name));
-        File tmp = new File(Paths.workDir(), "incoming.bin");
+        String scratch = "incoming-" + System.nanoTime();
+        File tmp = new File(Paths.workDir(), scratch + ".bin");
         try {
             InputStream in = cr.openInputStream(uri);
             if (in == null) return null;
@@ -688,7 +701,7 @@ public final class ImportFlow {
                 Logs.b("import: unknown content " + name + " (" + tmp.length() + " B)");
                 return null;
             }
-            File named = new File(Paths.workDir(), "incoming." + ext);
+            File named = new File(Paths.workDir(), scratch + "." + ext);
             if (!tmp.renameTo(named)) {
                 Lib.copyFile(tmp, named);
                 tmp.delete();
@@ -708,8 +721,14 @@ public final class ImportFlow {
             return null;
         } finally {
             if (tmp.exists()) tmp.delete();
-            File stale = new File(Paths.workDir(), "incoming." + Paths.extOf(name));
-            if (stale.exists()) stale.delete();
+            // Only this call's scratch files: a shared "incoming.<ext>" name would let one import
+            // delete the file another one is still converting.
+            File[] leftovers = Paths.workDir().listFiles();
+            if (leftovers != null) {
+                for (File f : leftovers) {
+                    if (f.getName().startsWith(scratch)) f.delete();
+                }
+            }
         }
     }
 

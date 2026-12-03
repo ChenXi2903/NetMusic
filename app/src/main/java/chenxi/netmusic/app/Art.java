@@ -173,8 +173,24 @@ public final class Art {
         return null;
     }
 
-    /** Re-encodes a bitmap as JPEG bytes, downscaled so a 4000 px photo does not bloat the file. */
-    public static byte[] encode(Bitmap bmp, int max) {
+    /** Encoded cover bytes plus the MIME type they must be stored under. */
+    public static final class Encoded {
+        public final byte[] data;
+        public final String mime;
+
+        Encoded(byte[] data, String mime) {
+            this.data = data;
+            this.mime = mime;
+        }
+    }
+
+    /**
+     * Re-encodes a bitmap for embedding, downscaled so a 4000 px photo does not bloat the file.
+     *
+     * <p>Alpha is preserved by writing PNG; forcing everything through JPEG turned transparent
+     * covers into black rectangles and re-compressed lossless art for no reason.
+     */
+    public static Encoded encode(Bitmap bmp, int max) {
         if (bmp == null) return null;
         try {
             int w = bmp.getWidth();
@@ -186,8 +202,13 @@ public final class Art {
             int target = Math.min(max, side);
             if (side != target) square = Bitmap.createScaledBitmap(square, target, target, true);
             ByteArrayOutputStream out = new ByteArrayOutputStream();
+            boolean alpha = square.hasAlpha();
+            if (alpha) {
+                square.compress(Bitmap.CompressFormat.PNG, 100, out);
+                return new Encoded(out.toByteArray(), "image/png");
+            }
             square.compress(Bitmap.CompressFormat.JPEG, 92, out);
-            return out.toByteArray();
+            return new Encoded(out.toByteArray(), "image/jpeg");
         } catch (Exception e) {
             Logs.b("art: encode failed (" + e.getClass().getSimpleName() + ")");
             return null;

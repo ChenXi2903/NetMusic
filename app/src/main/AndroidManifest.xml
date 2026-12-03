@@ -1,8 +1,8 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="chenxi.netmusic.app"
-    android:versionCode="7"
-    android:versionName="1.6">
+    android:versionCode="8"
+    android:versionName="1.7">
 
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
@@ -49,27 +49,27 @@
             android:exported="true"
             android:excludeFromRecents="true"
             android:theme="@android:style/Theme.Material.NoActionBar">
-            <intent-filter android:label="加入歌单">
+            <intent-filter android:label="鍔犲叆姝屽崟">
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="audio/*" />
             </intent-filter>
-            <intent-filter android:label="加入歌单">
+            <intent-filter android:label="鍔犲叆姝屽崟">
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="video/*" />
             </intent-filter>
-            <intent-filter android:label="加入歌单">
+            <intent-filter android:label="鍔犲叆姝屽崟">
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="application/octet-stream" />
             </intent-filter>
-            <intent-filter android:label="加入歌单">
+            <intent-filter android:label="鍔犲叆姝屽崟">
                 <action android:name="android.intent.action.SEND_MULTIPLE" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="audio/*" />
             </intent-filter>
-            <intent-filter android:label="加入歌单">
+            <intent-filter android:label="鍔犲叆姝屽崟">
                 <action android:name="android.intent.action.SEND_MULTIPLE" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="video/*" />
@@ -99,10 +99,9 @@
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
 
-        <receiver android:name=".MediaButtonReceiver" android:exported="false">
-            <intent-filter>
-                <action android:name="chenxi.netmusic.app.ACTION" />
-            </intent-filter>
-        </receiver>
+        <!-- Only ever targeted by an explicit component PendingIntent from PlayService, so no
+             intent-filter is declared: the filter that used to be here listed a bare
+             "chenxi.netmusic.app.ACTION" that nothing ever sent. -->
+        <receiver android:name=".MediaButtonReceiver" android:exported="false" />
     </application>
 </manifest>

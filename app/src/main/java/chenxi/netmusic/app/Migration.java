@@ -27,6 +27,63 @@ public final class Migration {
 
     private Migration() { }
 
+    /**
+     * Cheap pre-check: is there anything for {@link #run()} to do?
+     *
+     * <p>{@code run()} hashes every audio file to find duplicates, which costs hundreds of MB of
+     * reads on a large library. Every cold start used to pay that even when the data had been
+     * migrated long ago, so the caller asks this first. It only looks at names and directory
+     * entries — no file content is read.
+     */
+    public static boolean needed() {
+        File[] kids = Paths.playlistsDir().listFiles();
+        if (kids == null) return false;
+        for (File dir : kids) {
+            if (!dir.isDirectory() || dir.getName().startsWith(".")) continue;
+            if (Paths.isSystemDir(dir.getName())) {
+                // The library itself may still hold legacy "<song>.cover.jpg" sidecars, or copies
+                // made by the old copy-on-import logic ("歌名 (1).flac").
+                File[] lib = dir.listFiles();
+                if (Paths.DIR_IMPORTED.equals(dir.getName()) && lib != null) {
+                    for (File f : lib) {
+                        if (isSidecar(f) || looksCopied(f)) return true;
+                    }
+                }
+                continue;
+            }
+            if (hasAudio(dir, 0)) return true;
+        }
+        File covers = Paths.coversDir();
+        File[] old = covers.isDirectory() ? covers.listFiles() : null;
+        return old != null && old.length > 0;
+    }
+
+    private static boolean isSidecar(File f) {
+        String n = f.getName().toLowerCase(java.util.Locale.ROOT);
+        return f.isFile() && (n.endsWith(".cover.jpg") || n.endsWith(".cover.png"));
+    }
+
+    /** "歌名 (3).flac" — the naming the old copy-per-import code produced. */
+    private static boolean looksCopied(File f) {
+        if (!f.isFile() || !Paths.isPlayable(f)) return false;
+        return f.getName().matches(".* \\(\\d+\\)\\.[A-Za-z0-9]+$");
+    }
+
+    private static boolean hasAudio(File dir, int depth) {
+        if (depth > 6) return false;
+        File[] kids = dir.listFiles();
+        if (kids == null) return false;
+        for (File f : kids) {
+            if (isSidecar(f)) return true;
+            if (f.isDirectory()) {
+                if (!f.getName().startsWith(".") && hasAudio(f, depth + 1)) return true;
+            } else if (Paths.isPlayable(f)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** Runs the whole migration; safe to call on every scan, it does nothing once clean. */
     public static void run() {
         File lib = Paths.dirOf(Paths.DIR_IMPORTED);

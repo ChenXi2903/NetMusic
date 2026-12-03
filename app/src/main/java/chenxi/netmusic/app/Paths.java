@@ -98,8 +98,9 @@ public final class Paths {
         mk(new File(playlists, DIR_IMPORTED));
         mk(new File(playlists, DIR_LIKE));
         mk(cache);
-        mk(covers);
         mk(tmp);
+        // cache/covers is deliberately NOT created: per-song art lives inside each audio file now,
+        // and only Migration reads that folder to clean up copies made by older versions.
     }
 
     public static void mk(File d) {

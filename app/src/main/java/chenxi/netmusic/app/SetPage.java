@@ -151,7 +151,13 @@ public class SetPage extends ScrollView {
             }
         });
         link("项目地址", Update.PROJECT_URL, Update.PROJECT_URL);
-        row("歌单上限", Lib.get(host).playlists().size() + " / " + (Paths.MAX_PLAYLISTS + 2), null);
+        // The cap only limits user playlists; the two built-ins ("已导入歌曲", "红心歌单") are not
+        // counted, so showing the raw total against 150 read as "you already have 2 used up".
+        int custom = 0;
+        for (Playlist p : Lib.get(host).playlists()) {
+            if (!p.isSystem()) custom++;
+        }
+        row("歌单上限", custom + " / " + Paths.MAX_PLAYLISTS + " 个自定义歌单", null);
         row("设计说明", "全部界面自绘，无第三方库", null);
     }
 

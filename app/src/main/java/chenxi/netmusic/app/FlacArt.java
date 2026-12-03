@@ -168,8 +168,16 @@ public final class FlacArt {
         return p + 4;
     }
 
-    /** Reads width/height out of a JPEG; returns {0,0} when the markers are not recognised. */
+    /** Reads width/height from a JPEG or PNG; returns {0,0} when the header is not recognised. */
     private static int[] jpegSize(byte[] b) {
+        if (b.length > 24 && (b[0] & 0xFF) == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G') {
+            // PNG: 8-byte signature, then IHDR with width/height as big-endian ints.
+            int w = ((b[16] & 0xFF) << 24) | ((b[17] & 0xFF) << 16)
+                    | ((b[18] & 0xFF) << 8) | (b[19] & 0xFF);
+            int h = ((b[20] & 0xFF) << 24) | ((b[21] & 0xFF) << 16)
+                    | ((b[22] & 0xFF) << 8) | (b[23] & 0xFF);
+            return new int[] { w, h };
+        }
         int i = 2;
         while (i + 9 < b.length) {
             if ((b[i] & 0xFF) != 0xFF) {

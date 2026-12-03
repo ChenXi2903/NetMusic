@@ -10,6 +10,7 @@ import java.io.Writer;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -34,6 +35,9 @@ public final class Lib {
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private volatile boolean scanning;
     private volatile long scannedAt;
+    /** Poke coalescing: one UI refresh per window instead of one per imported song. */
+    private boolean pokePending;
+    private static final long POKE_DELAY_MS = 250L;
 
     private Lib() { }
 
@@ -154,8 +158,10 @@ public final class Lib {
             loadOrder();
             // Older builds copied audio into every playlist; fold that data into the single-file
             // model before listing anything, so the UI never shows the same song twenty times.
+            // The repair is idempotent but costs a content hash per song, so only run it when the
+            // cheap check says there is still something to repair.
             try {
-                Migration.run();
+                if (Migration.needed()) Migration.run();
             } catch (Exception e) {
                 Logs.e("scan: migration", e);
             }
@@ -477,20 +483,38 @@ public final class Lib {
         watchers.remove(r);
     }
 
+    /**
+     * Notifies the UI that the library changed.
+     *
+     * <p>Coalesced on purpose: a batch import of 100 songs used to call this 100 times, which each
+     * time made PlayPage and ListPage rebuild from scratch on the main thread. One delayed pass
+     * per ~250 ms is enough for the user and keeps the progress bar smooth.
+     */
     private void poke() {
-        Runnable[] arr;
         synchronized (this) {
-            arr = watchers.toArray(new Runnable[0]);
+            if (pokePending) return;
+            pokePending = true;
         }
-        for (final Runnable r : arr) {
-            ui.post(new Runnable() {
-                @Override
-                public void run() {
-                    r.run();
-                }
-            });
-        }
+        ui.postDelayed(pokeRunner, POKE_DELAY_MS);
     }
+
+    private final Runnable pokeRunner = new Runnable() {
+        @Override
+        public void run() {
+            Runnable[] arr;
+            synchronized (Lib.this) {
+                pokePending = false;
+                arr = watchers.toArray(new Runnable[0]);
+            }
+            for (Runnable r : arr) {
+                try {
+                    r.run();
+                } catch (RuntimeException e) {
+                    Logs.e("watcher", e);
+                }
+            }
+        }
+    };
 
     /**
      * Adds a freshly imported audio file to a playlist without a rescan.
@@ -528,12 +552,12 @@ public final class Lib {
         if (produced == null || !produced.isFile()) return produced;
         String print = Content.fingerprint(produced);
         if (print == null) return produced;
-        File lib = Paths.dirOf(Paths.DIR_IMPORTED);
-        File[] files = lib.listFiles();
-        if (files == null) return produced;
-        for (File f : files) {
+        // Only files of exactly the same length can be duplicates, so index the library by size
+        // once instead of stat-ing every file for every imported song (that was near O(n^2)).
+        List<File> sameSize = sizeIndex().get(produced.length());
+        if (sameSize == null) return produced;
+        for (File f : sameSize) {
             if (!f.isFile() || f.equals(produced)) continue;
-            if (f.length() != produced.length()) continue;
             if (!Paths.isPlayable(f)) continue;
             if (!print.equals(Content.fingerprint(f))) continue;
             if (produced.delete()) {
@@ -544,6 +568,39 @@ public final class Lib {
             return f;
         }
         return produced;
+    }
+
+    /** size -> library files of that size; rebuilt on demand and patched on add/delete. */
+    private Map<Long, List<File>> sizeIndex;
+
+    private synchronized Map<Long, List<File>> sizeIndex() {
+        if (sizeIndex == null) {
+            sizeIndex = new HashMap<>();
+            File[] files = Paths.dirOf(Paths.DIR_IMPORTED).listFiles();
+            if (files != null) {
+                for (File f : files) {
+                    if (f.isFile() && Paths.isPlayable(f)) indexAdd(f);
+                }
+            }
+        }
+        return sizeIndex;
+    }
+
+    private void indexAdd(File f) {
+        if (sizeIndex == null || f == null) return;
+        List<File> list = sizeIndex.get(f.length());
+        if (list == null) {
+            list = new ArrayList<>();
+            sizeIndex.put(f.length(), list);
+        }
+        if (!list.contains(f)) list.add(f);
+    }
+
+    private void indexRemove(File f) {
+        if (sizeIndex == null || f == null) return;
+        // Deletions are rare, so drop the whole index instead of carefully untangling a bucket that
+        // may list the same length under several directories.
+        sizeIndex = null;
     }
 
     /**
@@ -602,6 +659,7 @@ public final class Lib {
         }
         p.recomputeTotals();
         refreshCover(p);
+        indexAdd(s.file);
         Logs.v("live add " + key + " -> " + p.key);
         return true;
     }
@@ -809,9 +867,13 @@ public final class Lib {
             }
             return null;
         }
+        // "已导入歌曲" holds the only copy of every song: deleting there would wipe the audio and
+        // every pointer that references it. Deleting a pointer from a normal playlist is fine.
+        if (p != null && p.isImported()) return "「已导入歌曲」是音频库，这里不能删除";
         if (!s.file.delete()) return "删除失败";
         deleteSidecar(s.file);
         Art.invalidate(s.file);
+        indexRemove(s.file);
         cacheEntries.remove(s.rel);
         removePointers(s.rel);
         if (p != null) inMemoryRemove(p, s);
@@ -983,12 +1045,17 @@ public final class Lib {
         Object cached;
         cached = cacheEntries.remove(oldRel);
         if (cached != null) cacheEntries.put(newRel, cached);
+        // Invalidate the file that will actually exist; also the old path, since a stale entry for
+        // it would otherwise survive until the next restart.
         Art.invalidate(s.file);
+        Art.invalidate(target);
         deleteSidecar(target);
+        indexRemove(s.file);
         s.file = target;
         s.rel = newRel;
         s.size = target.length();
         s.mtime = target.lastModified();
+        indexAdd(target);
         if (s.link != null) {
             File oldLink = s.link;
             File newLink = freeLinkFile(oldLink.getParentFile(), s);

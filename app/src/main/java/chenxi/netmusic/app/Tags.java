@@ -19,20 +19,22 @@ public final class Tags {
     private Tags() { }
 
     public static boolean canWrite(File f) {
-        return "mp3".equals(Paths.extOf(f.getName()));
+        String ext = Paths.extOf(f.getName());
+        return "mp3".equals(ext) || "flac".equals(ext);
     }
 
-    /** Rewrites title / artist only, keeping no picture. */
+    /** Rewrites title / artist only, keeping the rest of the tags intact. */
     public static boolean write(File f, String title, String artist) {
+        if (FlacTags.canWrite(f)) return FlacTags.write(f, title, artist);
         return writeFull(f, title, artist, null, null);
     }
 
     /**
      * Rewrites the whole ID3v2 tag with the given fields. {@code art} == null drops the picture;
-     * pass the current bytes to keep it.
+     * pass the current bytes to keep it. mp3 only — FLAC goes through {@link FlacTags}.
      */
     public static boolean writeFull(File f, String title, String artist, byte[] art, String mime) {
-        if (!canWrite(f)) return false;
+        if (!"mp3".equals(Paths.extOf(f.getName()))) return false;
         File tmp = new File(f.getParentFile(), f.getName() + ".tagtmp");
         RandomAccessFile raf = null;
         FileOutputStream out = null;
@@ -44,7 +46,11 @@ public final class Tags {
             if (n == 10 && head[0] == 'I' && head[1] == 'D' && head[2] == '3') {
                 int size = ((head[6] & 0x7F) << 21) | ((head[7] & 0x7F) << 14)
                         | ((head[8] & 0x7F) << 7) | (head[9] & 0x7F);
-                audioStart = 10 + size + (head[5] == 1 ? 10 : 0);
+                // Only ID3v2.4 may carry a 10-byte footer past the tag; bit 0x01 of the flags byte
+                // means "unsynchronisation", not "footer". Treating it as a footer cut 10 bytes of
+                // audio off unsynchronised files.
+                boolean footer = head[3] == 4 && (head[5] & 0x10) != 0;
+                audioStart = 10 + size + (footer ? 10 : 0);
             }
             byte[] tag = tag(title, artist, art, mime);
             out = new FileOutputStream(tmp);

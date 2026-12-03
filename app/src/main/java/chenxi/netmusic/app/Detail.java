@@ -434,14 +434,15 @@ public class Detail extends Activity {
                     return;
                 }
                 Song target = row.song;
-                byte[] art = Art.encode(bmp, 1000);
+                Art.Encoded enc = Art.encode(bmp, 1000);
                 boolean stored = false;
-                if (art != null) {
+                if (enc != null) {
                     String ext = Paths.extOf(target.file.getName());
                     if ("mp3".equals(ext)) {
-                        stored = Tags.writeFull(target.file, target.title, target.artist, art, "image/jpeg");
+                        stored = Tags.writeFull(target.file, target.title, target.artist,
+                                enc.data, enc.mime);
                     } else if ("flac".equals(ext)) {
-                        stored = FlacArt.put(target.file, art, "image/jpeg");
+                        stored = FlacArt.put(target.file, enc.data, enc.mime);
                     }
                 }
                 if (stored) {
@@ -534,7 +535,14 @@ public class Detail extends Activity {
                 }
                 // The audio file moved: fix up every pointer, then re-read the tags so the
                 // snapshots written into the .nmink files carry the new name too.
-                Tags.write(s.file, Paths.sanitizeFileName(text), s.artist);
+                boolean wrote = Tags.write(s.file, Paths.sanitizeFileName(text), s.artist);
+                if (wrote) {
+                    // Keep the in-memory copy in step, otherwise the next scan would read the old
+                    // tag back and the row would still show the previous name.
+                    s.title = Paths.sanitizeFileName(text);
+                } else {
+                    Ui.toast(Detail.this, "文件名已改，但这个格式不支持写入标签");
+                }
                 lib.syncLinks(s);
                 lib.scanAsync(new Runnable() {
                     @Override

@@ -55,6 +55,30 @@ public final class Share {
             Ui.toast(host, "歌单里还没有歌曲");
             return;
         }
+        // Zipping a playlist copies the audio, so tell the user how much disk and time this will
+        // take before anything starts.
+        long bytes = 0;
+        Set<String> counted = new HashSet<>();
+        for (Song s : songs) {
+            if (s.file == null || !s.file.isFile()) continue;
+            if (!counted.add(s.rel)) continue;
+            bytes += s.file.length();
+        }
+        String size = bytes >= (1L << 30)
+                ? String.format(Locale.US, "%.1f GB", bytes / 1024.0 / 1024.0 / 1024.0)
+                : String.format(Locale.US, "%.0f MB", bytes / 1024.0 / 1024.0);
+        Sheets.confirm(host, "分享歌单",
+                "会把 " + counted.size() + " 个文件（约 " + size + "）打包成 zip 再分享。",
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        startPlaylistZip(host, p, songs);
+                    }
+                });
+    }
+
+    private static void startPlaylistZip(final Activity host, final Playlist p,
+                                         final List<Song> songs) {
         Tasks.begin(host.getApplicationContext(), "正在打包歌单");
         new Thread(new Runnable() {
             @Override
