@@ -158,6 +158,11 @@ public final class Pl {
 
     public String playlistKey() { return playlistKey; }
 
+    /** Playlist the header should highlight: a pending switch target wins over the current one. */
+    public String visiblePlaylistKey() {
+        return pending != null ? pending.key : playlistKey;
+    }
+
     public String playlistName() { return playlistName; }
 
     public List<Song> queue() { return new ArrayList<>(queue); }
@@ -177,6 +182,24 @@ public final class Pl {
         playlistName = p.name;
         nextUp.clear();
         startAt(startIndex, true);
+    }
+
+    /**
+     * Plays queue.get(position) exactly as the queue panel lists it. That panel shows the live
+     * queue, which "add to next" and reordering mutate, so the old path (index into the playlist
+     * behind the panel) played the wrong track, and an empty playlist key made it a silent no-op.
+     */
+    public void playAt(int position) {
+        if (queue.isEmpty()) {
+            Logs.b("playAt ignored: queue empty");
+            return;
+        }
+        if (position < 0 || position >= queue.size()) {
+            Logs.b("playAt ignored: " + position + " outside 0.." + (queue.size() - 1));
+            return;
+        }
+        consecutiveErrors = 0;
+        startAt(position, true);
     }
 
     public void playSingle(Song s, Playlist context) {
@@ -558,7 +581,7 @@ public final class Pl {
     }
 
     /** Same track across library rescans: rel and entry survive, object identity does not. */
-    private static boolean sameSong(Song a, Song b) {
+    public static boolean sameSong(Song a, Song b) {
         if (a == null || b == null) return false;
         if (a.rel != null && a.rel.equals(b.rel)) return true;
         if (a.entry != null && a.entry.equals(b.entry)) return true;

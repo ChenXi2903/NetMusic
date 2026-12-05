@@ -397,15 +397,53 @@ public class PlayPage extends LinearLayout implements Pl.Listener {
 
     // ------------------------------------------------------------------ popups
 
-    private void showPlaylistChooser(View anchor) {
-        final List<Playlist> all = Lib.get(host).playlists();
+    /** Pick handler for the sheets; it runs before the panel closes, so it must not rely on it. */
+    private interface OnPick {
+        void onPick(int position);
+    }
+
+    /**
+     * The one place that builds a list sheet, closes it after a pick, and leaves highlighting to
+     * the adapter. Both panels used to hand-roll this: the queue panel never closed at all, and the
+     * playlist panel walked up looking for a PopupWindow parent, which can never match a ViewParent.
+     */
+    private void showListViewSheet(View anchor, String title, android.widget.BaseAdapter adapter,
+                                   final OnPick pick, boolean dropDown, int width, int height) {
         LinearLayout panel = Sheets.panel(host);
-        TextView head = Ui.bold(host, "选择歌单", 14, Ui.TEXT);
-        Ui.pad(head, 16, 14, 16, 8);
+        TextView head = Ui.bold(host, title, 14, Ui.TEXT);
+        Ui.pad(head, 18, 14, 18, 10);
         panel.addView(head);
         ListView lv = new ListView(host);
         lv.setDivider(null);
-        lv.setAdapter(new android.widget.BaseAdapter() {
+        lv.setAdapter(adapter);
+        panel.addView(lv, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        final PopupWindow pw = new PopupWindow(panel, width, height, true);
+        pw.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        pw.setOutsideTouchable(true);
+        pw.setElevation(Ui.dp(10));
+        lv.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            @Override
+            public void onItemClick(AdapterView<?> a, View v, int position, long id) {
+                try {
+                    pick.onPick(position);
+                } catch (RuntimeException e) {
+                    // A failed pick must not leave the panel on screen, and it must not escape to
+                    // the main thread either.
+                    Logs.b("sheet pick failed: " + e);
+                } finally {
+                    pw.dismiss();
+                }
+            }
+        });
+        if (dropDown) pw.showAsDropDown(anchor, 0, Ui.dp(6));
+        else pw.showAtLocation(anchor, Gravity.BOTTOM, 0, Ui.dp(62));
+    }
+
+    private void showPlaylistChooser(View anchor) {
+        final List<Playlist> all = Lib.get(host).playlists();
+        android.widget.BaseAdapter adapter = new android.widget.BaseAdapter() {
             @Override
             public int getCount() { return all.size(); }
 
@@ -422,52 +460,35 @@ public class PlayPage extends LinearLayout implements Pl.Listener {
                     t = Ui.text(host, "", 14, Ui.TEXT);
                     Ui.pad(t, 18, 12, 18, 12);
                 }
-                Playlist p = all.get(position);
-                t.setText(p.name + "   ·  " + p.count() + " 首");
-                t.setTextColor(p.key.equals(Pl.get().playlistKey()) ? Ui.ACCENT : Ui.TEXT);
+                try {
+                    if (position < 0 || position >= all.size()) return t;
+                    Playlist p = all.get(position);
+                    // Live read: after a switch that only set "pending", the stored key is stale.
+                    String active = Pl.get().visiblePlaylistKey();
+                    t.setText(p.name + "   ·  " + p.count() + " 首");
+                    t.setTextColor(active != null && active.equals(p.key) ? Ui.ACCENT : Ui.TEXT);
+                } catch (RuntimeException e) {
+                    Logs.b("playlist row failed: " + e);
+                    t.setTextColor(Ui.TEXT);
+                }
                 return t;
             }
-        });
-        lv.setOnItemClickListener(new AdapterView.OnItemClickListener() {
-            @Override
-            public void onItemClick(AdapterView<?> a, View v, int position, long id) {
-                Playlist p = all.get(position);
-                Pl.get().switchContext(p);
-                refresh();
-                dismissAll(v);
-            }
-        });
-        panel.addView(lv, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-
+        };
         int w = (int) (Ui.screenWidth() * 0.68f);
         int h = (int) (Ui.screenHeight() * 0.42f);
-        final PopupWindow pw = new PopupWindow(panel, w, h, true);
-        pw.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-        pw.setOutsideTouchable(true);
-        pw.setElevation(Ui.dp(10));
-        pw.showAsDropDown(anchor, 0, Ui.dp(6));
-    }
-
-    private void dismissAll(View v) {
-        View p = v;
-        while (p != null) {
-            if (p.getParent() instanceof PopupWindow) { ((PopupWindow) p.getParent()).dismiss(); }
-            if (!(p.getParent() instanceof View)) break;
-            p = (View) p.getParent();
-        }
+        showListViewSheet(anchor, "选择歌单", adapter, new OnPick() {
+            @Override
+            public void onPick(int position) {
+                if (position < 0 || position >= all.size()) return;
+                Pl.get().switchContext(all.get(position));
+                refresh();
+            }
+        }, true, w, h);
     }
 
     private void showQueue(View anchor) {
         final List<Song> queue = Pl.get().queue();
-        LinearLayout panel = Sheets.panel(host);
-        TextView head = Ui.bold(host, "播放列表 · " + queue.size() + " 首", 14, Ui.TEXT);
-        Ui.pad(head, 18, 14, 18, 10);
-        panel.addView(head);
-        ListView lv = new ListView(host);
-        lv.setDivider(null);
-        final Song cur = Pl.get().current();
-        lv.setAdapter(new android.widget.BaseAdapter() {
+        android.widget.BaseAdapter adapter = new android.widget.BaseAdapter() {
             @Override
             public int getCount() { return queue.size(); }
 
@@ -484,28 +505,29 @@ public class PlayPage extends LinearLayout implements Pl.Listener {
                     t = Ui.text(host, "", 14, Ui.TEXT);
                     Ui.pad(t, 18, 11, 18, 11);
                 }
-                Song s = queue.get(position);
-                t.setText((position + 1) + ".  " + s.displayTitle() + "  ·  " + s.displayArtist());
-                t.setTextColor(cur != null && cur.rel.equals(s.rel) ? Ui.ACCENT : Ui.TEXT);
+                try {
+                    if (position < 0 || position >= queue.size()) return t;
+                    Song s = queue.get(position);
+                    // Pl.sameSong tolerates a null rel; comparing fields by hand crashed on it.
+                    t.setText((position + 1) + ".  " + s.displayTitle()
+                            + "  ·  " + s.displayArtist());
+                    t.setTextColor(Pl.sameSong(Pl.get().current(), s) ? Ui.ACCENT : Ui.TEXT);
+                } catch (RuntimeException e) {
+                    Logs.b("queue row failed: " + e);
+                    t.setTextColor(Ui.TEXT);
+                }
                 return t;
             }
-        });
-        lv.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+        };
+        showListViewSheet(anchor, "播放列表 · " + queue.size() + " 首",
+                adapter, new OnPick() {
             @Override
-            public void onItemClick(AdapterView<?> a, View v, int position, long id) {
-                Pl.get().playFrom(Lib.get(host).byKey(Pl.get().playlistKey()), position);
+            public void onPick(int position) {
+                // Index into the queue the panel shows, not into whatever playlist sits behind it.
+                Pl.get().playAt(position);
                 refresh();
             }
-        });
-        panel.addView(lv, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-
-        int h = (int) (Ui.screenHeight() * 0.55f);
-        final PopupWindow pw = new PopupWindow(panel, Ui.screenWidth(), h, true);
-        pw.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-        pw.setOutsideTouchable(true);
-        pw.setElevation(Ui.dp(12));
-        pw.showAtLocation(anchor, Gravity.BOTTOM, 0, Ui.dp(62));
+        }, false, Ui.screenWidth(), (int) (Ui.screenHeight() * 0.55f));
     }
 
     // ------------------------------------------------------------------ like / add
