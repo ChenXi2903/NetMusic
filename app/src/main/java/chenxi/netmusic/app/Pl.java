@@ -19,6 +19,15 @@ public final class Pl {
     /** Setting key: pause when headphones are unplugged or the Bluetooth route disappears. */
     public static final String PREF_PAUSE_ON_UNPLUG = "pause_on_unplug";
 
+    /**
+     * Setting key: whether the player asks Android for audio focus at all.
+     * {@link #FOCUS_EXCLUSIVE} is the default and pauses for calls and other players;
+     * {@link #FOCUS_NONE} never requests focus, so our sound simply mixes with whatever else plays.
+     */
+    public static final String PREF_FOCUS_MODE = "focus_mode";
+    public static final String FOCUS_EXCLUSIVE = "exclusive";
+    public static final String FOCUS_NONE = "none";
+
     /** Volume kept while the system ducks us under a navigation prompt or a notification tone. */
     private static final float DUCK_VOLUME = 0.2f;
 
@@ -72,8 +81,6 @@ public final class Pl {
     private Focus focus;
     /** True while the system asked us to play quietly instead of stopping. */
     private boolean ducked;
-    /** Set when a transient focus loss paused us, so the matching GAIN resumes exactly that. */
-    private boolean resumeOnFocusGain;
 
     /**
      * Progress heartbeat. It keeps running while a track is loaded (not only while the internal
@@ -367,9 +374,8 @@ public final class Pl {
             if (mp.isPlaying()) {
                 mp.pause();
                 playing = false;
-                // An explicit pause is the user's answer to "stay quiet"; a later focus gain must
-                // not start the music again behind their back.
-                resumeOnFocusGain = false;
+                // Focus tier A follows 开发指令 §3.1: a pause is final, the phone call ending must
+                // not start the music again behind the user's back.
             } else {
                 acquireFocus();
                 mp.start();
@@ -660,7 +666,6 @@ public final class Pl {
                 @Override
                 public void onFocusLost() {
                     Logs.b("focus: lost");
-                    resumeOnFocusGain = false;
                     if (ducked) {
                         ducked = false;
                         applyDuck(false);
@@ -671,9 +676,8 @@ public final class Pl {
                 @Override
                 public void onFocusTransientLoss() {
                     Logs.b("focus: transient loss");
-                    // Only a track that was actually audible earns an automatic resume; a user who
-                    // had already paused must not be started by the phone call ending.
-                    resumeOnFocusGain = isPlaying();
+                    // Tier A: the interruption wins. Playback stays paused after the call ends;
+                    // resuming is the user's decision, not the phone's.
                     pauseForSystem("focus transient");
                 }
 
@@ -687,13 +691,11 @@ public final class Pl {
                 @Override
                 public void onFocusGain() {
                     Logs.b("focus: gain");
+                    // Gain only lifts the duck; a pause caused by a call or another player stays a
+                    // pause until the user presses play again (开发指令 §3.1 档位 A).
                     if (ducked) {
                         ducked = false;
                         applyDuck(false);
-                    }
-                    if (resumeOnFocusGain) {
-                        resumeOnFocusGain = false;
-                        resumeFromFocusGain();
                     }
                 }
             }, ui);
@@ -701,15 +703,51 @@ public final class Pl {
         return focus;
     }
 
+    /**
+     * Whether focus is requested at all — the user can opt out from 设置 → 音频焦点. A missing
+     * preference counts as exclusive, which is what every earlier build did.
+     */
+    public boolean focusEnabled() {
+        try {
+            String mode = Paths.prefs().getString(PREF_FOCUS_MODE, FOCUS_EXCLUSIVE);
+            return !FOCUS_NONE.equals(mode);
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
+    /**
+     * Switches the focus mode. Turning it off has to surrender a focus we already hold, otherwise
+     * the next app would duck itself for a player that is not even listening for the loss.
+     */
+    public void setFocusEnabled(boolean on) {
+        try {
+            Paths.prefs().edit()
+                    .putString(PREF_FOCUS_MODE, on ? FOCUS_EXCLUSIVE : FOCUS_NONE)
+                    .apply();
+        } catch (Throwable t) {
+            Logs.b("focus: setting not saved (" + t.getClass().getSimpleName() + ")");
+        }
+        Logs.b("focus: mode -> " + (on ? FOCUS_EXCLUSIVE : FOCUS_NONE));
+        if (on) {
+            if (isPlaying()) acquireFocus();
+        } else {
+            releaseFocus();
+        }
+    }
+
     /** Requests focus for a start; playback proceeds even when the system refuses. */
     private void acquireFocus() {
+        if (!focusEnabled()) {
+            Logs.b("focus: skipped by setting");
+            return;
+        }
         Focus f = focus();
         if (f != null) f.request();
     }
 
     private void releaseFocus() {
         if (focus != null) focus.abandon();
-        resumeOnFocusGain = false;
         if (ducked) {
             ducked = false;
             applyDuck(false);
@@ -730,21 +768,6 @@ public final class Pl {
             playing = false;
             Logs.b("play: paused by system (" + why + ")");
             fireState();
-        }
-    }
-
-    private void resumeFromFocusGain() {
-        if (mp == null || !prepared) return;
-        try {
-            mp.start();
-            playing = true;
-            PlayService.ensure(this);
-            resumeTicker();
-            fireState();
-        } catch (Exception e) {
-            // A player that was released between the pause and the gain simply stays paused.
-            Logs.b("focus: resume failed (" + e.getClass().getSimpleName() + ")");
-            playing = false;
         }
     }
 
@@ -773,7 +796,6 @@ public final class Pl {
             Logs.b("route lost: ignored by preference");
             return;
         }
-        resumeOnFocusGain = false;
         pauseForSystem("route lost");
     }
 

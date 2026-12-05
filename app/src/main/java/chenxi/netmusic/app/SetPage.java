@@ -73,6 +73,16 @@ public class SetPage extends ScrollView {
                 refresh();
             }
         });
+        row("音频焦点", focusText(), new Runnable() {
+            @Override
+            public void run() {
+                Pl.get().setFocusEnabled(!Pl.get().focusEnabled());
+                host.toast(Pl.get().focusEnabled()
+                        ? "已改为：独占音频，被打断就暂停"
+                        : "已改为：不干预，与其他声音同放");
+                refresh();
+            }
+        });
         row("拔出耳机 / 断开蓝牙", unplugText(), new Runnable() {
             @Override
             public void run() {
@@ -547,6 +557,12 @@ public class SetPage extends ScrollView {
     /** True = pause when the headphones come out; false = keep playing on the speaker. */
     private String unplugText() {
         return Paths.prefs().getBoolean(Pl.PREF_PAUSE_ON_UNPLUG, true) ? "自动暂停播放" : "继续播放";
+    }
+
+    private String focusText() {
+        return Pl.get().focusEnabled()
+                ? "独占：来电或被其他 App 占用时暂停"
+                : "不干预：与其他声音同时播放";
     }
 
     private String sleepText() {
