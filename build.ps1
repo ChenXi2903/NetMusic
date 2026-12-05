@@ -102,8 +102,17 @@ $sources += Get-ChildItem "$build\gen" -Recurse -Filter *.java -ErrorAction Sile
 if (-not $sources) { throw 'no java sources' }
 $prevEap = $ErrorActionPreference
 $ErrorActionPreference = 'SilentlyContinue'
-& javac -encoding UTF-8 -source 11 -target 11 -nowarn -classpath $androidJar -d "$build\classes" @sources 2>&1 | ForEach-Object { Write-Host $_ }
-$javacExit = $LASTEXITCODE
+# The JVM on this machine dies at random with EXCEPTION_ACCESS_VIOLATION inside javac and d8
+# (suspected bad RAM: the box also bugchecked with 0x50). A crashed run leaves no classes, so the
+# compile step is retried with a clean output directory instead of failing the whole build.
+$javacExit = 1
+for ($try = 1; $try -le 3 -and $javacExit -ne 0; $try++) {
+    if ($try -gt 1) { Write-Host "[warn] javac crashed, retry $try/3" }
+    Remove-Item -Recurse -Force "$build\classes" -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force -Path "$build\classes" | Out-Null
+    & javac -J-Xshare:off -encoding UTF-8 -source 11 -target 11 -nowarn -classpath $androidJar -d "$build\classes" @sources 2>&1 | ForEach-Object { Write-Host $_ }
+    $javacExit = $LASTEXITCODE
+}
 $ErrorActionPreference = $prevEap
 if ($javacExit -ne 0) { throw 'javac failed' }
 
@@ -112,8 +121,15 @@ $classesJar = Join-Path $build 'classes.jar'
 Remove-Item -Force $classesJar -ErrorAction SilentlyContinue
 & jar cf $classesJar -C "$build\classes" .
 if ($LASTEXITCODE -ne 0) { throw 'jar failed' }
-& "$bt\d8.bat" --lib $androidJar --min-api $minApi --release --output "$build\dex" $classesJar
-if ($LASTEXITCODE -ne 0) { throw 'd8 failed' }
+$dexExit = 1
+for ($try = 1; $try -le 3 -and $dexExit -ne 0; $try++) {
+    if ($try -gt 1) { Write-Host "[warn] d8 crashed, retry $try/3" }
+    Remove-Item -Recurse -Force "$build\dex" -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force -Path "$build\dex" | Out-Null
+    & "$bt\d8.bat" -JXshare:off --lib $androidJar --min-api $minApi --release --output "$build\dex" $classesJar
+    $dexExit = $LASTEXITCODE
+}
+if ($dexExit -ne 0) { throw 'd8 failed' }
 
 $dex = Join-Path $build 'dex\classes.dex'
 if (-not (Test-Path $dex)) { throw 'classes.dex not produced' }
