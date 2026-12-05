@@ -1,6 +1,9 @@
 package chenxi.netmusic.app;
 
+import android.content.Context;
 import android.media.AudioAttributes;
+import android.media.AudioDeviceInfo;
+import android.media.AudioManager;
 import android.media.MediaPlayer;
 import android.os.Handler;
 import android.os.Looper;
@@ -27,6 +30,15 @@ public final class Pl {
     public static final String PREF_FOCUS_MODE = "focus_mode";
     public static final String FOCUS_EXCLUSIVE = "exclusive";
     public static final String FOCUS_NONE = "none";
+
+    /**
+     * Setting key: what to do when the output route disappears (headphones out, Bluetooth gone).
+     * {@link #ROUTE_SPEAKER} pauses only when the sound would land on the loudspeaker;
+     * {@link #ROUTE_NEVER} keeps playing no matter where the audio goes.
+     */
+    public static final String PREF_ROUTE_MODE = "route_mode";
+    public static final int ROUTE_SPEAKER = 0;
+    public static final int ROUTE_NEVER = 1;
 
     /** Volume kept while the system ducks us under a navigation prompt or a notification tone. */
     private static final float DUCK_VOLUME = 0.2f;
@@ -81,6 +93,8 @@ public final class Pl {
     private Focus focus;
     /** True while the system asked us to play quietly instead of stopping. */
     private boolean ducked;
+    /** Bumped on every route event so a stale delayed check cannot pause a newer track. */
+    private int routeToken;
 
     /**
      * Progress heartbeat. It keeps running while a track is loaded (not only while the internal
@@ -782,21 +796,85 @@ public final class Pl {
 
     /**
      * The output route vanished: headphones unplugged, Bluetooth headset disconnected, USB DAC
-     * removed. Android broadcasts {@code ACTION_AUDIO_BECOMING_NOISY} for exactly this; continuing
-     * would blast the song out of the speaker. The preference lets the user opt out.
+     * removed. Android broadcasts {@code ACTION_AUDIO_BECOMING_NOISY} for exactly this, but the
+     * broadcast can arrive before the system has finished re-routing, so the decision is made a
+     * moment later on whatever output is really active then (开发指令 §3.2 档位 A).
      */
     public void onAudioRouteLost() {
-        boolean pause;
-        try {
-            pause = Paths.prefs().getBoolean(PREF_PAUSE_ON_UNPLUG, true);
-        } catch (Throwable t) {
-            pause = true;
-        }
-        if (!pause) {
-            Logs.b("route lost: ignored by preference");
+        if (routeMode() == ROUTE_NEVER) {
+            Logs.b("route lost: never mode, keep playing");
             return;
         }
-        pauseForSystem("route lost");
+        final Song at = current;
+        final int token = ++routeToken;
+        ui.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                // A newer route event or a user action supersedes this check.
+                if (token != routeToken) return;
+                if (current != at || !isPlaying()) return;
+                if (speakerTakesOver()) {
+                    Logs.b("route lost: output fell back to the speaker, pausing");
+                    pauseForSystem("route lost");
+                } else {
+                    Logs.b("route lost: another external output, keep playing");
+                }
+            }
+        }, 450);
+    }
+
+    /**
+     * True when nothing but the phone's own speaker is left as an output. The loudspeaker and the
+     * earpiece are both "our" outputs; any headset, Bluetooth, USB or HDMI sink means the sound is
+     * still going somewhere private, so playback may continue.
+     */
+    private boolean speakerTakesOver() {
+        try {
+            App app = App.get();
+            if (app == null) return true;
+            AudioManager am = (AudioManager) app.getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) return true;
+            AudioDeviceInfo[] outs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS);
+            boolean speaker = false;
+            for (AudioDeviceInfo d : outs) {
+                if (d == null) continue;
+                int type = d.getType();
+                if (type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) {
+                    speaker = true;
+                } else if (type != AudioDeviceInfo.TYPE_BUILTIN_EARPIECE) {
+                    return false;
+                }
+            }
+            return speaker;
+        } catch (Throwable t) {
+            Logs.b("route: output query failed (" + t.getClass().getSimpleName() + ")");
+            return true;
+        }
+    }
+
+    /** Reads the route setting, migrating the old pause_on_unplug boolean on first use. */
+    public int routeMode() {
+        try {
+            android.content.SharedPreferences p = Paths.prefs();
+            if (!p.contains(PREF_ROUTE_MODE)) {
+                int migrated = p.getBoolean(PREF_PAUSE_ON_UNPLUG, true) ? ROUTE_SPEAKER : ROUTE_NEVER;
+                p.edit().putInt(PREF_ROUTE_MODE, migrated).apply();
+                Logs.b("route: migrated pause_on_unplug -> " + migrated);
+                return migrated;
+            }
+            return p.getInt(PREF_ROUTE_MODE, ROUTE_SPEAKER);
+        } catch (Throwable t) {
+            return ROUTE_SPEAKER;
+        }
+    }
+
+    public void setRouteMode(int mode) {
+        try {
+            Paths.prefs().edit().putInt(PREF_ROUTE_MODE, mode).apply();
+        } catch (Throwable t) {
+            Logs.b("route: setting not saved (" + t.getClass().getSimpleName() + ")");
+        }
+        Logs.b("route: mode -> " + (mode == ROUTE_NEVER ? "never" : "speaker-only"));
     }
 
     // ------------------------------------------------------------------ sleep timer
