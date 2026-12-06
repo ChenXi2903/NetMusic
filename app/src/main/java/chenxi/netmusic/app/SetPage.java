@@ -129,6 +129,7 @@ public class SetPage extends ScrollView {
         });
         logRow("基础日志", Logs.basicFile());
         logRow("所有日志", Logs.verboseFile());
+        logRow("崩溃记录", Logs.crashFile());
 
         section("数据");
         row("存储位置", storageText(), new Runnable() {

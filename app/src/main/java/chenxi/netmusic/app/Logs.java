@@ -62,6 +62,11 @@ public final class Logs {
         return d == null ? null : new File(d, "basic.log");
     }
 
+    /** Crash traces land here even when logging is off, so the row always has a target. */
+    public static File crashFile() {
+        File d = dir();
+        return d == null ? null : new File(d, "crash.log");
+    }
     public static File verboseFile() {
         File d = dir();
         return d == null ? null : new File(d, "verbose.log");
@@ -90,6 +95,23 @@ public final class Logs {
             }
             append("verbose.log", sb.toString());
         }
+    }
+
+    /**
+     * A crash trace is written even when logging is OFF: it is the only record of why the process
+     * died, and without it a user report is unactionable. Everything else stays opt in.
+     */
+    public static void crash(String where, Throwable t) {
+        StringBuilder sb = new StringBuilder(where)
+                .append(" CRASH: ")
+                .append(t == null ? "unknown" : (t.getClass().getName() + ": " + t.getMessage()));
+        if (t != null) {
+            StackTraceElement[] st = t.getStackTrace();
+            for (int i = 0; i < st.length && i < 24; i++) sb.append("\n    at ").append(st[i].toString());
+            Throwable cause = t.getCause();
+            if (cause != null) sb.append("\n    caused by ").append(cause);
+        }
+        append("crash.log", sb.toString());
     }
 
     private static void append(String name, String msg) {

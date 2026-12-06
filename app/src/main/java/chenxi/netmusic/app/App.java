@@ -34,7 +34,7 @@ public class App extends Application {
             @Override
             public void uncaughtException(Thread t, Throwable e) {
                 try {
-                    Logs.e("crash: uncaught in " + (t == null ? "?" : t.getName()), e);
+                    Logs.crash("uncaught in " + (t == null ? "?" : t.getName()), e);
                 } catch (Throwable ignored) {
                     // logging itself must not mask the original crash
                 }
