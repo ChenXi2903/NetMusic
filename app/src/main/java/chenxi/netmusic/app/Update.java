@@ -23,7 +23,8 @@ public final class Update {
 
     private static final String VERSION_URL =
             "https://raw.githubusercontent.com/" + OWNER + "/" + REPO + "/main/version.txt";
-    private static final int TIMEOUT_MS = 8000;
+    /** Hard budget for the whole check: 开发指令 §3.3 asks for an answer within five seconds. */
+    private static final int TIMEOUT_MS = 5000;
 
     private static final Handler UI = new Handler(Looper.getMainLooper());
 
@@ -43,6 +44,20 @@ public final class Update {
     }
 
     public static void check(final Context ctx, final Result cb) {
+        // A slow DNS or a half-open socket can outlive both timeouts; the watchdog guarantees the
+        // caller always hears back within the promised five seconds.
+        final java.util.concurrent.atomic.AtomicBoolean answered =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+        final Runnable watchdog = new Runnable() {
+            @Override
+            public void run() {
+                if (!answered.compareAndSet(false, true)) return;
+                Logs.b("update: check timed out");
+                if (cb != null) cb.done(null, false);
+            }
+        };
+        UI.postDelayed(watchdog, TIMEOUT_MS + 200);
+
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -57,6 +72,9 @@ public final class Update {
                 UI.post(new Runnable() {
                     @Override
                     public void run() {
+                        UI.removeCallbacks(watchdog);
+                        if (!answered.compareAndSet(false, true)) return;   // watchdog already spoke
+                        Logs.b("update: check ok (remote " + got + ", newer=" + newer + ")");
                         if (cb != null) cb.done(got, newer);
                     }
                 });
