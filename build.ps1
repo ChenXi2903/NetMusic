@@ -87,7 +87,7 @@ if ($hasRes) {
 $unsigned = Join-Path $build 'base-unsigned.apk'
 Remove-Item -Force $unsigned -ErrorAction SilentlyContinue
 $linkArgs = @('link', '-o', $unsigned, '-I', $androidJar, '--manifest', "$root\app\src\main\AndroidManifest.xml",
-    '--min-sdk-version', "$minApi", '--target-sdk-version', '34', '--version-code', '1', '--version-name', '1.0',
+    '--min-sdk-version', "$minApi", '--target-sdk-version', '34',
     '--java', "$build\gen")
 Remove-Item -Recurse -Force "$build\gen" -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path "$build\gen" | Out-Null
@@ -110,8 +110,13 @@ for ($try = 1; $try -le 3 -and $javacExit -ne 0; $try++) {
     if ($try -gt 1) { Write-Host "[warn] javac crashed, retry $try/3" }
     Remove-Item -Recurse -Force "$build\classes" -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Force -Path "$build\classes" | Out-Null
-    & javac -J-Xshare:off -encoding UTF-8 -source 11 -target 11 -nowarn -classpath $androidJar -d "$build\classes" @sources 2>&1 | ForEach-Object { Write-Host $_ }
+    $javacOut = & javac -J-Xshare:off -encoding UTF-8 -source 11 -target 11 -classpath $androidJar -d "$build\classes" @sources 2>&1
+    $javacOut | ForEach-Object { Write-Host $_ }
     $javacExit = $LASTEXITCODE
+    # Only a JVM crash is worth retrying. A real compile error must fail here, not after three tries.
+    if ($javacExit -ne 0 -and ($javacOut -join "`n") -notmatch 'EXCEPTION_ACCESS_VIOLATION|A fatal error has been detected|InternalError') {
+        throw 'javac failed (compile error, not a crash)'
+    }
 }
 $ErrorActionPreference = $prevEap
 if ($javacExit -ne 0) { throw 'javac failed' }
@@ -126,8 +131,12 @@ for ($try = 1; $try -le 3 -and $dexExit -ne 0; $try++) {
     if ($try -gt 1) { Write-Host "[warn] d8 crashed, retry $try/3" }
     Remove-Item -Recurse -Force "$build\dex" -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Force -Path "$build\dex" | Out-Null
-    & "$bt\d8.bat" -JXshare:off --lib $androidJar --min-api $minApi --release --output "$build\dex" $classesJar
+    $d8Out = & "$bt\d8.bat" -JXshare:off --lib $androidJar --min-api $minApi --release --output "$build\dex" $classesJar 2>&1
+    $d8Out | ForEach-Object { Write-Host $_ }
     $dexExit = $LASTEXITCODE
+    if ($dexExit -ne 0 -and ($d8Out -join "`n") -notmatch 'EXCEPTION_ACCESS_VIOLATION|A fatal error has been detected|InternalError') {
+        throw 'd8 failed (real error, not a crash)'
+    }
 }
 if ($dexExit -ne 0) { throw 'd8 failed' }
 
