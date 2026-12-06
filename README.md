@@ -86,7 +86,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -KeystoreProps .
 
 同一套源码另有一个带软解后端的构建，用来播放 `MediaPlayer` 解不了的格式（ape、wv、wma 等）：
 
-- 包名 `chenxi.netmusic.full`，展示名 `NetMusic+ FULL`，可与精简线同机共存、版本号与精简线一致。
+- 包名 `chenxi.netmusic.full`，展示名 `NetMusic+ FULL`，可与精简线同机共存、版本号与精简线一致；三个 provider 的 authority 跟着包名走（`chenxi.netmusic.full.logs` / `.exports` / `.share`），与精简线不冲突。
 - 后端是 FFmpeg 7.1.1（只留音频解复用/解码/重采样，动态链接，**LGPL v2.1+**，不含 GPL 组件、
   不含 `libfdk_aac`、不含 `ffmpeg` 可执行文件），只在 `MediaPlayer` 打开失败或格式只由它支持时启用。
 - 构建：`powershell -ExecutionPolicy Bypass -File .\build-full.ps1`，产物 `build-full/NetMusicFULL.apk`；
