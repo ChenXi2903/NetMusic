@@ -107,12 +107,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -KeystoreProps .
 
 ## 更新记录
 
-### 1.8（未发布：代码已在 main，对外版本仍为 1.7）
+### 1.8
 
 主功能变更：接入音频焦点与输出路由处理，补齐播放器在系统层面的基本礼貌；收掉一批会吞错误、
 会空转的代码。
 
-> 这一版**没有**打 tag / 发 Release。真机验证通过前，应用内版本号保持 1.7。
+> 已在 2026-12-06 发布为 [Release 1.8](https://github.com/ChenXi2903/NetMusic/releases/tag/v1.8)。
 
 - 音频焦点分两档，设置页「音频焦点」里选：
   「独占」（默认）播放时申请焦点，来电、导航播报、其他播放器抢占就暂停；
