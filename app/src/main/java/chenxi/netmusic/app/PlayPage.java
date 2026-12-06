@@ -269,8 +269,15 @@ public class PlayPage extends LinearLayout implements Pl.Listener {
     public void refresh() {
         Pl pl = Pl.get();
         Song s = pl.current();
-        String plName = pl.playlistName();
-        chip.setText(plName == null ? "选择歌单" : plName);
+        // A switch that cannot take effect now is stored as pending; show it right away, otherwise
+        // the chip keeps naming the old playlist even though the sheet already highlights the new one.
+        String plName = pl.pendingPlaylistName();
+        if (plName != null) {
+            chip.setText(plName + "（下一首切）");
+        } else {
+            plName = pl.playlistName();
+            chip.setText(plName == null ? "选择歌单" : plName);
+        }
         if (s == null) {
             title.setText("还没有播放中的歌曲");
             artist.setText("点下面去歌单里挑一首");

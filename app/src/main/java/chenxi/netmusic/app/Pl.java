@@ -691,10 +691,15 @@ public final class Pl {
             return;
         }
         if (pending != null) {
-            Playlist p = pending;
+            Playlist target = pending;
             pending = null;
-            playFrom(p, 0);
-            return;
+            if (target.ordered().isEmpty()) {
+                // The queue the user asked for emptied out before the switch landed; keep playing.
+                Logs.b("switch dropped: " + target.name + " is empty");
+            } else {
+                playFrom(target, 0);
+                return;
+            }
         }
         if (!nextUp.isEmpty()) {
             Song s = nextUp.remove(0);
