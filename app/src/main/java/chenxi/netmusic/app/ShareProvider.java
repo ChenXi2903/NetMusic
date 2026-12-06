@@ -41,7 +41,8 @@ public final class ShareProvider extends ContentProvider {
             String root = Paths.playlistsDir().getCanonicalPath() + File.separator;
             String path = f.getCanonicalPath();
             if (path.startsWith(root)) return path.substring(root.length()).replace(File.separatorChar, '/');
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            Logs.b("provider: relOf failed (" + e.getClass().getSimpleName() + ")");
         }
         return f.getName();
     }

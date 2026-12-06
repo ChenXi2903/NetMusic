@@ -207,11 +207,13 @@ public final class Storage {
         } finally {
             try {
                 in.close();
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                Logs.b("storage: close source failed (" + e.getClass().getSimpleName() + ")");
             }
             try {
                 out.close();
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                Logs.b("storage: close target failed (" + e.getClass().getSimpleName() + ")");
             }
         }
         if (dst.length() != src.length()) throw new Exception("写入不完整：" + src.getName());

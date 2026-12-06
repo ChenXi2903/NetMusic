@@ -190,7 +190,8 @@ public final class Qmc {
         if (c == null) return;
         try {
             c.close();
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            Logs.b("qmc: close failed (" + e.getClass().getSimpleName() + ")");
         }
     }
 }

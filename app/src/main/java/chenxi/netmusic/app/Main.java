@@ -68,7 +68,10 @@ public class Main extends android.app.Activity {
             if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                 try {
                     requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, 11);
-                } catch (Exception ignored) { }
+                } catch (Exception e) {
+                    // Not fatal: playback still works, only the media notification stays hidden.
+                    Logs.b("main: notification permission request failed (" + e.getClass().getSimpleName() + ")");
+                }
             }
         }
     }

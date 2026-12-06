@@ -147,7 +147,9 @@ public final class Pl {
     public boolean isPlaying() {
         try {
             if (mp != null && prepared && mp.isPlaying()) return true;
-        } catch (Exception ignored) { }
+        } catch (Exception e) {
+            probeFailed("isPlaying", e);
+        }
         return playing;
     }
 
@@ -166,14 +168,18 @@ public final class Pl {
     public long position() {
         try {
             if (mp != null && prepared) return mp.getCurrentPosition();
-        } catch (Exception ignored) { }
+        } catch (Exception e) {
+            probeFailed("position", e);
+        }
         return 0;
     }
 
     public long duration() {
         try {
             if (mp != null && prepared) return mp.getDuration();
-        } catch (Exception ignored) { }
+        } catch (Exception e) {
+            probeFailed("duration", e);
+        }
         return current == null ? 0 : current.durationMs;
     }
 
@@ -288,7 +294,9 @@ public final class Pl {
                                     "这个文件解不开：" + (current == null ? "?" : current.file.getName()),
                                     android.widget.Toast.LENGTH_SHORT).show();
                         }
-                    } catch (Throwable ignored) { }
+                    } catch (Throwable e) {
+                        Logs.b("play: error callback failed (" + e.getClass().getSimpleName() + ")");
+                    }
                     playing = false;
                     fireState();
                     consecutiveErrors++;
@@ -301,7 +309,9 @@ public final class Pl {
                                                 + " 首无法播放，已停止",
                                         android.widget.Toast.LENGTH_SHORT).show();
                             }
-                        } catch (Throwable ignored) { }
+                        } catch (Throwable e) {
+                            Logs.b("play: toast failed (" + e.getClass().getSimpleName() + ")");
+                        }
                         stop();
                         return true;
                     }
@@ -322,7 +332,7 @@ public final class Pl {
                 @Override
                 public void onPrepared(MediaPlayer m) {
                     if (token != prepareToken) {
-                        try { m.release(); } catch (Exception ignored) { }
+                        try { m.release(); } catch (Exception e) { Logs.b("play: stale player release failed"); }
                         return;
                     }
                     prepared = true;
@@ -331,14 +341,21 @@ public final class Pl {
                     // than at full volume for the length of the prompt.
                     if (ducked) applyDuck(true);
                     if (startNow) {
-                        try {
-                            acquireFocus();
-                            m.start();
-                            playing = true;
-                            PlayService.ensure(Pl.this);
-                            resumeTicker();
-                        } catch (Exception e) {
+                        // A refused focus request means the system is playing something more
+                        // important (a call, navigation); starting anyway would leak audio.
+                        if (!acquireFocus()) {
                             playing = false;
+                        } else {
+                            try {
+                                m.start();
+                                playing = true;
+                                PlayService.ensure(Pl.this);
+                                resumeTicker();
+                                Logs.b("play: start " + (current == null ? "?" : current.file.getName()));
+                            } catch (Exception e) {
+                                Logs.b("play: start failed (" + e.getClass().getSimpleName() + ")");
+                                playing = false;
+                            }
                         }
                     }
                     fireSong();
@@ -391,13 +408,19 @@ public final class Pl {
                 // Focus tier A follows 开发指令 §3.1: a pause is final, the phone call ending must
                 // not start the music again behind the user's back.
             } else {
-                acquireFocus();
-                mp.start();
-                playing = true;
-                PlayService.ensure(this);
-                resumeTicker();
+                if (acquireFocus()) {
+                    mp.start();
+                    playing = true;
+                    PlayService.ensure(this);
+                    resumeTicker();
+                    Logs.b("play: resume by user");
+                } else {
+                    playing = false;
+                }
             }
-        } catch (Exception ignored) { }
+        } catch (Exception e) {
+            Logs.b("play: toggle failed (" + e.getClass().getSimpleName() + ")");
+        }
         fireState();
     }
 
@@ -514,7 +537,9 @@ public final class Pl {
     public void seek(long ms) {
         try {
             if (mp != null && prepared) mp.seekTo((int) Math.max(0, ms));
-        } catch (Exception ignored) { }
+        } catch (Exception e) {
+            probeFailed("seek", e);
+        }
         fireProgress();
     }
 
@@ -540,7 +565,9 @@ public final class Pl {
                 mp.reset();
                 mp.release();
             }
-        } catch (Exception ignored) { }
+        } catch (Exception e) {
+            Logs.b("play: release failed (" + e.getClass().getSimpleName() + ")");
+        }
         mp = null;
     }
 
@@ -667,6 +694,15 @@ public final class Pl {
 
     // ------------------------------------------------------------------ audio focus / routing
 
+    /** Set by {@link #probeFailed}: the probe helpers run on every tick, one log line is enough. */
+    private boolean probeLogged;
+
+    private void probeFailed(String what, Exception e) {
+        if (probeLogged) return;
+        probeLogged = true;
+        Logs.b("play: probe " + what + " failed (" + e.getClass().getSimpleName() + ")");
+    }
+
     /**
      * Lazily builds the focus owner. {@link App#get()} is null very early in process start and in
      * unit-test stand-ins, so a missing context simply means "play without focus" instead of a
@@ -750,14 +786,22 @@ public final class Pl {
         }
     }
 
-    /** Requests focus for a start; playback proceeds even when the system refuses. */
-    private void acquireFocus() {
+    /**
+     * Requests focus before a start.
+     *
+     * @return false only when focus was actually requested and the system refused it; playback must
+     *         then stay paused, otherwise the next track would play over an ongoing call.
+     */
+    private boolean acquireFocus() {
         if (!focusEnabled()) {
             Logs.b("focus: skipped by setting");
-            return;
+            return true;
         }
         Focus f = focus();
-        if (f != null) f.request();
+        if (f == null) return true;                  // no context yet: nothing to request against
+        boolean granted = f.request();
+        if (!granted) Logs.b("focus: request refused, start cancelled");
+        return granted;
     }
 
     private void releaseFocus() {
@@ -776,7 +820,8 @@ public final class Pl {
                 mp.pause();
                 wasAudible = true;
             }
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            Logs.b("play: pause failed (" + why + ": " + e.getClass().getSimpleName() + ")");
         }
         if (playing || wasAudible) {
             playing = false;
@@ -790,7 +835,8 @@ public final class Pl {
         float v = on ? DUCK_VOLUME : 1f;
         try {
             if (mp != null) mp.setVolume(v, v);
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            Logs.b("focus: duck failed (" + e.getClass().getSimpleName() + ")");
         }
     }
 

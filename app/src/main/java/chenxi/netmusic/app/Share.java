@@ -136,7 +136,8 @@ public final class Share {
                 } finally {
                     try {
                         in.close();
-                    } catch (Exception ignored) {
+                    } catch (Exception e) {
+                        Logs.b("share: close source failed (" + e.getClass().getSimpleName() + ")");
                     }
                 }
                 out.closeEntry();
@@ -144,7 +145,8 @@ public final class Share {
         } finally {
             try {
                 out.close();
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                Logs.b("share: close zip failed (" + e.getClass().getSimpleName() + ")");
             }
         }
         if (zip.length() == 0) {

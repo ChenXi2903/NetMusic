@@ -164,7 +164,9 @@ public final class Json {
                                 try {
                                     sb.append((char) Integer.parseInt(s.substring(i, i + 4), 16));
                                     i += 4;
-                                } catch (NumberFormatException ignored) { }
+                                } catch (NumberFormatException bad) {
+                                    // Malformed unicode escape: keep it as literal text rather than losing data.
+                                }
                             }
                             break;
                         default: sb.append(e);

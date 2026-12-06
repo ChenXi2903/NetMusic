@@ -80,7 +80,8 @@ public class PlayService extends Service {
         if (s != null) {
             try {
                 s.stopForeground(true);
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                Logs.b("service: stopForeground failed (" + e.getClass().getSimpleName() + ")");
             }
             s.stopSelf();
         }
@@ -147,7 +148,8 @@ public class PlayService extends Service {
         if (noisyReceiver != null) {
             try {
                 unregisterReceiver(noisyReceiver);
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                Logs.b("service: unregister noisy receiver failed (" + e.getClass().getSimpleName() + ")");
             }
             noisyReceiver = null;
         }

@@ -88,6 +88,16 @@ public final class Migration {
     public static void run() {
         File lib = Paths.dirOf(Paths.DIR_IMPORTED);
         Paths.mk(lib);
+        // This walks and hashes the whole library, so it reports in the shade like other long jobs.
+        Tasks.begin(App.get(), "正在整理歌曲库");
+        try {
+            runInner(lib);
+        } finally {
+            Tasks.finish("done");
+        }
+    }
+
+    private static void runInner(File lib) {
 
         Map<String, File> byPrint = new HashMap<>();
         Map<String, String> movedFrom = new LinkedHashMap<>();
@@ -95,8 +105,10 @@ public final class Migration {
         // 1. Duplicate audio inside the library itself.
         File[] libraryFiles = lib.listFiles();
         if (libraryFiles != null) {
+            int seen = 0;
             for (File f : libraryFiles) {
                 if (!f.isFile() || !Paths.isPlayable(f)) continue;
+                Tasks.progress("检查重复 " + (++seen) + "/" + libraryFiles.length, seen, libraryFiles.length);
                 String print = Content.fingerprint(f);
                 if (print == null) continue;
                 File keep = byPrint.get(print);

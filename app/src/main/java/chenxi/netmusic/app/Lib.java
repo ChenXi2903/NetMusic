@@ -103,8 +103,9 @@ public final class Lib {
             public void run() {
                 try {
                     scanIncremental(listener);
-                } catch (Exception ignored) {
+                } catch (Exception e) {
                     // keep whatever we have; the UI keeps the previous state
+                    Logs.e("library: scan failed", e);
                 }
                 if (listener != null) {
                     ui.post(new Runnable() {
@@ -312,7 +313,8 @@ public final class Lib {
         if (s == null || !s.needsMeta) return false;
         try {
             Meta.read(s);
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            Logs.b("library: meta read failed for " + s.file.getName() + " (" + e.getClass().getSimpleName() + ")");
             s.needsMeta = false;
             return false;
         }
@@ -678,8 +680,9 @@ public final class Lib {
             Map<String, Object> root = Json.asObj(Json.parse(text));
             Map<String, Object> e = Json.asObj(root.get("e"));
             cacheEntries.putAll(e);
-        } catch (Exception ignored) {
+        } catch (Exception e) {
             // corrupted cache is not fatal: just re-read metadata
+            Logs.b("library: metadata cache unreadable (" + e.getClass().getSimpleName() + ")");
         }
     }
 
@@ -689,8 +692,9 @@ public final class Lib {
             root.put("v", 1);
             root.put("e", cacheEntries);
             writeAll(Paths.metaFile(), Json.write(root).getBytes("UTF-8"));
-        } catch (IOException ignored) {
+        } catch (IOException e) {
             // cache is disposable
+            Logs.b("library: metadata cache not saved (" + e.getClass().getSimpleName() + ")");
         }
     }
 
@@ -714,7 +718,9 @@ public final class Lib {
                 }
                 songOrder.put(e.getKey(), list);
             }
-        } catch (Exception ignored) { }
+        } catch (Exception e) {
+            Logs.b("library: order file unreadable (" + e.getClass().getSimpleName() + ")");
+        }
     }
 
     public synchronized void saveOrder() {
@@ -729,7 +735,9 @@ public final class Lib {
             }
             root.put("songs", so);
             writeAll(Paths.orderFile(), Json.write(root).getBytes("UTF-8"));
-        } catch (IOException ignored) { }
+        } catch (IOException e) {
+            Logs.b("library: order file not saved (" + e.getClass().getSimpleName() + ")");
+        }
     }
 
     public synchronized void setSongOrder(String key, List<String> order) {
@@ -902,7 +910,7 @@ public final class Lib {
 
     public void metaCacheInvalidate() {
         cacheEntries.clear();
-        try { Paths.metaFile().delete(); } catch (Exception ignored) { }
+        try { Paths.metaFile().delete(); } catch (Exception e) { Logs.b("library: cache delete failed"); }
     }
 
     // ------------------------------------------------------------------ likes / cross playlist

@@ -519,8 +519,9 @@ public final class Ncm {
                 int pad = out[len - 1] & 0xFF;
                 if (pad > 0 && pad <= 16 && pad <= len) len -= pad;
                 return Arrays.copyOf(out, len);
-            } catch (Exception ignored) {
-                return null;
+            } catch (Exception inner) {
+                Logs.b("ncm: legacy key block unreadable (" + inner.getClass().getSimpleName() + ")");
+                return null;                               // caller treats null as "no key"
             }
         }
     }

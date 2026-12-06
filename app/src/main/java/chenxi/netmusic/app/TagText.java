@@ -38,9 +38,12 @@ public final class TagText {
 
     // ------------------------------------------------------------------ flac / ogg style
 
+    /** FLAC allows one metadata block per tag type; anything past this is a malformed stream. */
+    private static final int MAX_FLAC_BLOCKS = 64;
+
     private static void flac(RandomAccessFile raf, Song s) throws Exception {
         raf.seek(4);
-        while (true) {
+        for (int blocks = 0; blocks < MAX_FLAC_BLOCKS; blocks++) {
             int header = raf.readUnsignedByte();
             int type = header & 0x7F;
             boolean last = (header & 0x80) != 0;

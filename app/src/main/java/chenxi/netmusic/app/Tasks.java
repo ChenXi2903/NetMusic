@@ -68,7 +68,8 @@ public final class Tasks {
             if (nm != null) {
                 try {
                     nm.cancel(NOTIF_ID);
-                } catch (Exception ignored) {
+                } catch (Exception e) {
+                    Logs.b("task: cancel notification failed (" + e.getClass().getSimpleName() + ")");
                 }
             }
         }

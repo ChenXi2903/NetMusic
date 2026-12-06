@@ -18,7 +18,28 @@ public class App extends Application {
         Paths.init(this);
         Paths.ensureLayout();
         Logs.init(this);
+        installCrashHandler();
         Logs.b("app start");
         Lib.get(this);
+    }
+
+    /**
+     * Records an otherwise uncaught crash in the log before the system handler kills the process.
+     * The previous handler is always re-invoked: swallowing the exception would turn a visible crash
+     * into a silently dead app.
+     */
+    private void installCrashHandler() {
+        final Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {
+            @Override
+            public void uncaughtException(Thread t, Throwable e) {
+                try {
+                    Logs.e("crash: uncaught in " + (t == null ? "?" : t.getName()), e);
+                } catch (Throwable ignored) {
+                    // logging itself must not mask the original crash
+                }
+                if (previous != null) previous.uncaughtException(t, e);
+            }
+        });
     }
 }

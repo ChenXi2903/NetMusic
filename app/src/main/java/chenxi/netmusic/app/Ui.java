@@ -136,6 +136,8 @@ public final class Ui {
         if (c == null || msg == null) return;
         try {
             android.widget.Toast.makeText(c, msg, android.widget.Toast.LENGTH_SHORT).show();
-        } catch (Exception ignored) { }
+        } catch (Exception e) {
+            // A toast after the activity window is gone has nowhere to show; nothing to recover.
+        }
     }
 }
