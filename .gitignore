@@ -5,3 +5,8 @@ keys/
 *.keystore
 keystore.properties
 *.idsig
+
+# full line: source ships only as a release zip asset, never in the repository
+full-line/
+build-full/
+

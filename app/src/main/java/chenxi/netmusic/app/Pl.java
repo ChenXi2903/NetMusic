@@ -1,10 +1,8 @@
 package chenxi.netmusic.app;
 
 import android.content.Context;
-import android.media.AudioAttributes;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
-import android.media.MediaPlayer;
 import android.os.Handler;
 import android.os.Looper;
 
@@ -63,7 +61,10 @@ public final class Pl {
     private final List<Song> queue = new ArrayList<>();
     private final List<Song> nextUp = new ArrayList<>();
     private final Random rnd = new Random();
-    private MediaPlayer mp;
+    private AudioEngine mp;
+
+    /** One software-decoding retry per track: a second failure is a real failure. */
+    private boolean softTried;
     private int index = -1;
     private int mode = MODE_LIST;
     private String playlistKey;
@@ -167,7 +168,7 @@ public final class Pl {
 
     public long position() {
         try {
-            if (mp != null && prepared) return mp.getCurrentPosition();
+            if (mp != null && prepared) return mp.position();
         } catch (Exception e) {
             probeFailed("position", e);
         }
@@ -176,7 +177,7 @@ public final class Pl {
 
     public long duration() {
         try {
-            if (mp != null && prepared) return mp.getDuration();
+            if (mp != null && prepared) return mp.duration();
         } catch (Exception e) {
             probeFailed("duration", e);
         }
@@ -262,6 +263,10 @@ public final class Pl {
     }
 
     private void startAt(int i, boolean autoStart) {
+        startAt(i, autoStart, false);
+    }
+
+    private void startAt(int i, boolean autoStart, boolean soft) {
         if (queue.isEmpty()) return;
         if (i < 0) i = 0;
         if (i >= queue.size()) i = 0;
@@ -270,69 +275,19 @@ public final class Pl {
         prepared = false;
         releasePlayer();
         try {
-            MediaPlayer p = new MediaPlayer();
-            p.setAudioAttributes(new AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build());
-            p.setDataSource(current.file.getAbsolutePath());
-            p.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
-                @Override
-                public void onCompletion(MediaPlayer m) {
-                    onTrackEnded();
-                }
-            });
-            p.setOnErrorListener(new MediaPlayer.OnErrorListener() {
-                @Override
-                public boolean onError(MediaPlayer m, int what, int extra) {
-                    Logs.b("play: error what=" + what + " extra=" + extra + " "
-                            + (current == null ? "?" : current.file.getName()));
-                    try {
-                        android.content.Context c = App.get();
-                        if (c != null) {
-                            android.widget.Toast.makeText(c,
-                                    "这个文件解不开：" + (current == null ? "?" : current.file.getName()),
-                                    android.widget.Toast.LENGTH_SHORT).show();
-                        }
-                    } catch (Throwable e) {
-                        Logs.b("play: error callback failed (" + e.getClass().getSimpleName() + ")");
-                    }
-                    playing = false;
-                    fireState();
-                    consecutiveErrors++;
-                    if (consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
-                        Logs.b("play: giving up after " + consecutiveErrors + " failures");
-                        try {
-                            android.content.Context c = App.get();
-                            if (c != null) {
-                                android.widget.Toast.makeText(c, "连续 " + consecutiveErrors
-                                                + " 首无法播放，已停止",
-                                        android.widget.Toast.LENGTH_SHORT).show();
-                            }
-                        } catch (Throwable e) {
-                            Logs.b("play: toast failed (" + e.getClass().getSimpleName() + ")");
-                        }
-                        stop();
-                        return true;
-                    }
-                    ui.postDelayed(new Runnable() {
-                        @Override
-                        public void run() {
-                            next();
-                        }
-                    }, 600);
-                    return true;
-                }
-            });
-            mp = p;
-            playing = false;
+            softTried = soft;
+            final AudioEngine e = Engines.create(soft);
             final boolean startNow = autoStart;
             final int token = ++prepareToken;
-            p.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
+            e.setListener(new AudioEngine.Listener() {
                 @Override
-                public void onPrepared(MediaPlayer m) {
+                public void onPrepared() {
                     if (token != prepareToken) {
-                        try { m.release(); } catch (Exception e) { Logs.b("play: stale player release failed"); }
+                        try {
+                            e.release();
+                        } catch (Exception ex) {
+                            Logs.b("play: stale engine release failed");
+                        }
                         return;
                     }
                     prepared = true;
@@ -347,13 +302,13 @@ public final class Pl {
                             playing = false;
                         } else {
                             try {
-                                m.start();
+                                e.start();
                                 playing = true;
                                 PlayService.ensure(Pl.this);
                                 resumeTicker();
                                 Logs.b("play: start " + (current == null ? "?" : current.file.getName()));
-                            } catch (Exception e) {
-                                Logs.b("play: start failed (" + e.getClass().getSimpleName() + ")");
+                            } catch (Exception ex) {
+                                Logs.b("play: start failed (" + ex.getClass().getSimpleName() + ")");
                                 playing = false;
                             }
                         }
@@ -361,8 +316,62 @@ public final class Pl {
                     fireSong();
                     fireState();
                 }
+
+                @Override
+                public void onCompletion() {
+                    onTrackEnded();
+                }
+
+                @Override
+                public void onError(int what, int extra) {
+                    Logs.b("play: error what=" + what + " extra=" + extra + " "
+                            + (current == null ? "?" : current.file.getName()));
+                    // L2 of the fallback chain: the platform decoder gave up, so try the software
+                    // decoder once before bothering the user.
+                    if (!softTried && Engines.softAvailable()) {
+                        Logs.b("play: falling back to software decoding");
+                        startAt(index, true, true);
+                        return;
+                    }
+                    try {
+                        android.content.Context c = App.get();
+                        if (c != null) {
+                            android.widget.Toast.makeText(c,
+                                    "这个文件解不开：" + (current == null ? "?" : current.file.getName()),
+                                    android.widget.Toast.LENGTH_SHORT).show();
+                        }
+                    } catch (Throwable t) {
+                        Logs.b("play: error callback failed (" + t.getClass().getSimpleName() + ")");
+                    }
+                    playing = false;
+                    fireState();
+                    consecutiveErrors++;
+                    if (consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
+                        Logs.b("play: giving up after " + consecutiveErrors + " failures");
+                        try {
+                            android.content.Context c = App.get();
+                            if (c != null) {
+                                android.widget.Toast.makeText(c, "连续 " + consecutiveErrors
+                                                + " 首无法播放，已停止",
+                                        android.widget.Toast.LENGTH_SHORT).show();
+                            }
+                        } catch (Throwable t) {
+                            Logs.b("play: toast failed (" + t.getClass().getSimpleName() + ")");
+                        }
+                        stop();
+                        return;
+                    }
+                    ui.postDelayed(new Runnable() {
+                        @Override
+                        public void run() {
+                            next();
+                        }
+                    }, 600);
+                }
             });
-            p.prepareAsync();
+            mp = e;
+            playing = false;
+            e.open(current.file);
         } catch (Exception e) {
             Logs.e("play: prepare " + (current == null ? "?" : current.file.getName()), e);
             playing = false;
@@ -536,7 +545,7 @@ public final class Pl {
 
     public void seek(long ms) {
         try {
-            if (mp != null && prepared) mp.seekTo((int) Math.max(0, ms));
+            if (mp != null && prepared) mp.seekTo(Math.max(0, ms));
         } catch (Exception e) {
             probeFailed("seek", e);
         }
@@ -834,7 +843,7 @@ public final class Pl {
     private void applyDuck(boolean on) {
         float v = on ? DUCK_VOLUME : 1f;
         try {
-            if (mp != null) mp.setVolume(v, v);
+            if (mp != null) mp.setVolume(v);
         } catch (Exception e) {
             Logs.b("focus: duck failed (" + e.getClass().getSimpleName() + ")");
         }
