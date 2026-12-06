@@ -24,7 +24,9 @@ public final class Paths {
     /** Max length of a playlist display name. */
     public static final int MAX_NAME_LEN = 60;
 
-    private static final String[] BASE_AUDIO = { "mp3", "wav", "flac", "m4a", "m4s", "aac", "ogg", "opus", "wma", "amr", "mka", "ape", "wv" };
+    // Playable as-is by MediaPlayer. wma / ape / wv are deliberately absent: MediaPlayer has no
+    // decoder for them on any supported device, so importing them only produced dead rows.
+    private static final String[] BASE_AUDIO = { "mp3", "wav", "flac", "m4a", "aac", "ogg", "opus", "amr", "mka" };
     /** Encrypted containers: accepted on import, converted to mp3/m4a before they hit a playlist. */
     private static final String[] ENCRYPTED = {
             "ncm",
@@ -203,6 +205,29 @@ public final class Paths {
      *
      * @return a lowercase extension, or null when the content is not a format we handle
      */
+    /**
+     * True for fragmented MP4 (the ".m4s" segments streamed by video sites). MediaPlayer opens such
+     * a file but cannot seek inside it, so the seek bar and 上一曲/下一曲 behave randomly. The boxes
+     * are plain ASCII, so the first 64 KB are enough to tell.
+     */
+    public static boolean isFragmentedMp4(File f) {
+        if (f == null || !f.isFile() || f.length() < 16) return false;
+        RandomAccessFile raf = null;
+        try {
+            raf = new RandomAccessFile(f, "r");
+            byte[] buf = new byte[64 * 1024];
+            int n = raf.read(buf);
+            for (int i = 0; i + 4 <= n; i++) {
+                if (buf[i] == 'm' && buf[i + 1] == 'o' && buf[i + 2] == 'o' && buf[i + 3] == 'f') return true;
+            }
+            return false;
+        } catch (Exception e) {
+            Logs.b("paths: fragmented check failed (" + e.getClass().getSimpleName() + ")");
+            return false;
+        } finally {
+            if (raf != null) try { raf.close(); } catch (Exception e) { Logs.b("paths: close failed"); }
+        }
+    }
     public static String sniffExt(File f) {
         if (f == null || !f.isFile() || f.length() < 4) return null;
         RandomAccessFile raf = null;

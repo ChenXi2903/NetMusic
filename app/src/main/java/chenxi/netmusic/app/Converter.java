@@ -11,6 +11,9 @@ import java.nio.ByteBuffer;
 /** Turns an incoming file into something the player can use (NCM -> mp3, video -> audio only). */
 public final class Converter {
 
+    /** ~6 hours of AAC packets; far above any real track, low enough to bound a corrupt stream. */
+    private static final long MAX_SAMPLES = 20_000_000L;
+
     private Converter() { }
 
     /**
@@ -95,9 +98,12 @@ public final class Converter {
             mux.start();
             ByteBuffer buf = ByteBuffer.allocate(512 * 1024);
             MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
-            while (true) {
+            // A corrupt track may never report the end of stream; stop long before that hangs the import.
+            long samples = 0;
+            while (samples < MAX_SAMPLES) {
                 int size = ex.readSampleData(buf, 0);
                 if (size < 0) break;
+                samples++;
                 info.offset = 0;
                 info.size = size;
                 info.presentationTimeUs = ex.getSampleTime();
@@ -107,6 +113,7 @@ public final class Converter {
             }
             return dst.length() > 0;
         } catch (Exception e) {
+            Logs.b("convert: audio extract failed for " + src.getName() + " (" + e.getClass().getSimpleName() + ")");
             return false;
         } finally {
             try { if (mux != null) { mux.stop(); mux.release(); } } catch (Exception ignored) { }

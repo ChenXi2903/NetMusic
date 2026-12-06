@@ -569,6 +569,12 @@ public final class ImportFlow {
                 Logs.b("import: unknown content " + src.getName());
                 return null;
             }
+            // ".m4s" is a fragmented MP4 segment: MediaPlayer opens it but seeking inside it fails.
+            if (("m4a".equals(ext) || "mp4".equals(ext))
+                    && ("m4s".equals(Paths.extOf(src.getName())) || Paths.isFragmentedMp4(tmp))) {
+                Logs.b("import: fragmented mp4 rejected " + src.getName());
+                return null;
+            }
             File named = new File(Paths.workDir(), scratch + "." + ext);
             if (!tmp.renameTo(named)) {
                 Lib.copyFile(tmp, named);
@@ -754,7 +760,9 @@ public final class ImportFlow {
         String id = null;
         try {
             id = DocumentsContract.getTreeDocumentId(uri);
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            // SAF providers are allowed to reject this query; the display name below is a fallback.
+            Logs.b("import: tree id unavailable (" + e.getClass().getSimpleName() + ")");
         }
         if (id != null) {
             int colon = id.indexOf(':');
