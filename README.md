@@ -82,6 +82,16 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -KeystoreProps .
 `version.txt` 是应用内「检查更新」读取的版本号（`raw.githubusercontent.com` 上的单行文本），
 发新版时改这里再 release。
 
+## 完整线（FULL）
+
+同一套源码另有一个带软解后端的构建，用来播放 `MediaPlayer` 解不了的格式（ape、wv、wma 等）：
+
+- 包名 `chenxi.netmusic.full`，展示名 `NetMusic+ FULL`，可与精简线同机共存、版本号与精简线一致。
+- 后端是 FFmpeg 7.1.1（只留音频解复用/解码/重采样，动态链接，**LGPL v2.1+**，不含 GPL 组件、
+  不含 `libfdk_aac`、不含 `ffmpeg` 可执行文件），只在 `MediaPlayer` 打开失败或格式只由它支持时启用。
+- 构建：`powershell -ExecutionPolicy Bypass -File .\build-full.ps1`，产物 `build-full/NetMusicFULL.apk`；
+  原生库来自 `full-line/`（该目录与打包脚本不进主仓库，随 Release 以 zip 资产发布，内含
+  LGPL 对应源码说明与复现步骤）。
 ## 已知限制
 
 - QQ 音乐 QMCv1 容器（`qmc0/qmc2/qmc3/qmc6/qmcflac/qmcogg`）用固定表解密，已支持；

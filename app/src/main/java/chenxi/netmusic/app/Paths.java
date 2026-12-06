@@ -27,6 +27,18 @@ public final class Paths {
     // Playable as-is by MediaPlayer. wma / ape / wv are deliberately absent: MediaPlayer has no
     // decoder for them on any supported device, so importing them only produced dead rows.
     private static final String[] BASE_AUDIO = { "mp3", "wav", "flac", "m4a", "aac", "ogg", "opus", "amr", "mka" };
+
+    /**
+     * Formats only the FFmpeg build can decode. MediaPlayer has no decoder for any of them, so they
+     * are imported only when the software engine is present, and then played by it directly.
+     */
+    private static final String[] SOFT_AUDIO = { "ape", "wv", "wma" };
+
+    public static boolean softOnly(String ext) {
+        String e = ext.toLowerCase(Locale.US);
+        for (String s : SOFT_AUDIO) if (s.equals(e)) return true;
+        return false;
+    }
     /** Encrypted containers: accepted on import, converted to mp3/m4a before they hit a playlist. */
     private static final String[] ENCRYPTED = {
             "ncm",
@@ -128,6 +140,7 @@ public final class Paths {
     public static List<String> supported() {
         List<String> out = new ArrayList<>();
         out.addAll(Arrays.asList(BASE_AUDIO));
+        if (Engines.softAvailable()) out.addAll(Arrays.asList(SOFT_AUDIO));
         out.addAll(Arrays.asList(BASE_VIDEO));
         String extra = prefs().getString("extra_ext", "");
         if (extra != null && extra.length() > 0) out.add(extra.toLowerCase(Locale.US));

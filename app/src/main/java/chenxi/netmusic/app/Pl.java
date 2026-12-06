@@ -263,7 +263,15 @@ public final class Pl {
     }
 
     private void startAt(int i, boolean autoStart) {
-        startAt(i, autoStart, false);
+        // Formats the platform decoder never handles go straight to the software engine so the
+        // user does not hear the "cannot play" toast before the retry kicks in. On the slim line
+        // softOnly() is always false, so this is a no-op there.
+        boolean soft = false;
+        if (Engines.softAvailable() && i >= 0 && i < queue.size()) {
+            Song s = queue.get(i);
+            if (s != null && s.file != null) soft = Paths.softOnly(Paths.extOf(s.file.getName()));
+        }
+        startAt(i, autoStart, soft);
     }
 
     private void startAt(int i, boolean autoStart, boolean soft) {
