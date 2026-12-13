@@ -82,6 +82,20 @@ public final class Pl {
     private int consecutiveErrors;
     private static final int MAX_CONSECUTIVE_ERRORS = 3;
 
+    /**
+     * Shuffle cycle and previous-track history, persisted in one binary file. Loaded lazily so a
+     * launch that never plays anything does not touch the disk.
+     */
+    private PlayState state;
+
+    private PlayState state() {
+        if (state == null) {
+            state = PlayState.load();
+            if (state == null) state = new PlayState();
+        }
+        return state;
+    }
+
     // sleep timer
     private long sleepDeadline;
     private boolean sleepAfterTrack;
@@ -209,6 +223,7 @@ public final class Pl {
         playlistKey = p.key;
         playlistName = p.name;
         nextUp.clear();
+        state().bind(p.key, queue);
         startAt(startIndex, true);
     }
 
@@ -240,6 +255,7 @@ public final class Pl {
         queue.add(s);
         playlistName = null;
         playlistKey = null;
+        state().bind("", queue);
         startAt(0, true);
     }
 
@@ -253,9 +269,35 @@ public final class Pl {
         playlistKey = p.key;
         playlistName = p.name;
         nextUp.clear();
+        state().bind(p.key, queue);
         int i = startIndex;
         if (i < 0 || i >= queue.size()) i = 0;
         startAt(i, false);
+    }
+
+    /**
+     * Cold start: restore the queue and position from the container instead of parking a random
+     * song on the deck. Returns false when there is nothing usable to restore.
+     */
+    public boolean resumePaused() {
+        if (current != null) return false;
+        PlayState st = state();
+        if (st.order.length == 0 || st.index < 0 || st.scope.isEmpty()) return false;
+        Playlist p;
+        try {
+            App app = App.get();
+            if (app == null) return false;
+            p = Lib.get(app).byKey(st.scope);
+        } catch (Throwable t) {
+            Logs.b("resume: lookup failed (" + t.getClass().getSimpleName() + ")");
+            return false;
+        }
+        if (p == null || p.count() == 0) return false;
+        List<Song> songs = p.ordered();
+        int i = st.index;
+        if (i >= songs.size()) i = songs.size() - 1;
+        primePaused(p, i);
+        return current != null;
     }
 
     private void startAt(int i) {
@@ -280,6 +322,11 @@ public final class Pl {
         if (i >= queue.size()) i = 0;
         index = i;
         current = queue.get(i);
+        if (autoStart) {
+            state().noteStarted(queue, i, mode);
+        } else {
+            state().markLoaded(queue, i);
+        }
         prepared = false;
         releasePlayer();
         try {
@@ -471,7 +518,9 @@ public final class Pl {
         }
         int next;
         if (mode == MODE_SHUFFLE && queue.size() > 1) {
-            do { next = rnd.nextInt(queue.size()); } while (next == index);
+            // Only songs the current cycle has not played yet; reshuffles once every song is done.
+            next = state().pickShuffle(queue, index, rnd);
+            if (next < 0) next = index;
         } else {
             next = index + 1;
             if (next >= queue.size()) next = 0;
@@ -500,8 +549,11 @@ public final class Pl {
             return;
         }
         if (mode == MODE_SHUFFLE && queue.size() > 1) {
-            int prev;
-            do { prev = rnd.nextInt(queue.size()); } while (prev == index);
+            int prev = state().pickPrevious(queue);
+            if (prev < 0) {
+                Logs.b("prev ignored: no usable history");
+                return;
+            }
             startAt(prev);
             return;
         }
@@ -642,6 +694,9 @@ public final class Pl {
         } else if (index < 0) {
             index = 0;
         }
+        // Positions may have shifted with the rescan; rebuild them from the recorded keys.
+        state().reindex(queue, PlayState.key(current));
+        state().markLoaded(queue, index);
     }
 
     /** Same track across library rescans: rel and entry survive, object identity does not. */
@@ -666,6 +721,8 @@ public final class Pl {
                 index = i;
                 playlistKey = p.key;
                 playlistName = p.name;
+                state().bind(p.key, queue);
+                state().markLoaded(queue, i);
                 pending = null;
                 fireState();
                 return;

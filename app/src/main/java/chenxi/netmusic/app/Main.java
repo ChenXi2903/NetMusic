@@ -152,6 +152,9 @@ public class Main extends android.app.Activity {
     /** First launch: park a random song on the deck, paused, so the page is never empty-looking. */
     private void primeIfIdle() {
         if (Pl.get().current() != null) return;
+        // Prefer the saved queue/position over a random song: the shuffle cycle and the
+        // previous-track history both hang off that container.
+        if (Pl.get().resumePaused()) return;
         Playlist target = null;
         Playlist imported = lib.imported();
         if (imported != null && imported.count() > 0) {
