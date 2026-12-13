@@ -1,319 +1,233 @@
 package chenxi.netmusic.app;
 
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
-import java.io.DataInputStream;
-import java.io.DataOutputStream;
-import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
-import java.io.IOException;
-import java.util.ArrayDeque;
-import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Random;
-import java.util.Set;
 
 /**
- * Binary container behind "shuffle without repeats" and the previous-track button.
+ * Front door to the play-state container: shuffle-without-repeats and the previous-track button.
  *
- * <p>Persisted layout (big endian, private format, one file per install):
- * <pre>
- *   int   magic     0x4E4D5031 ("NMP1")
- *   int   version   1
- *   utf   scope     playlist key, "" for a one-off queue
- *   int   count     queue entries (0 when the queue is too big to track)
- *   long[count]     queue order, each entry the stable key of one song
- *   int   index     position of the loaded track, -1 when nothing is loaded
- *   int   playedN   number of played keys (the shuffle cycle)
- *   long[playedN]   keys already played in this cycle
- *   int   histN     number of history keys, oldest first
- *   long[histN]     keys in the order they were played
- * </pre>
- *
- * <p>The order section is what the previous/next buttons follow: after a library rescan the
- * playlist objects are new, so positions are rebuilt from the recorded keys instead of trusting
- * an index that may now point at a different song. Keys are FNV-1a over (rel, entry); they
- * survive renames of the display name and reorders inside the playlist.
- *
- * <p>Bounds are deliberate: a queue above {@link #MAX_ORDER} is not tracked at all (shuffle then
- * falls back to plain random for that session, and the file keeps the previous scope), and a
- * played set above {@link #MAX_PLAYED} is dropped so the cycle restarts instead of growing
- * without limit.
+ * <p>The real work lives in {@code libnmstate.so} (source: {@code native-state/nmstate.c}); this
+ * class maps songs to stable keys, keeps the queue mirror the UI reads, and degrades to the Java
+ * container {@link PlayStateJava} when the native library is unavailable. The on-disk layout is
+ * native-private — a versioned binary file with an end marker, atomically replaced on save — so a
+ * truncated write or an archived round is never read as live state.
  */
 final class PlayState {
 
-    private static final int MAGIC = 0x4E4D5031;
-    private static final int VERSION = 1;
-    private static final String FILE = "playstate.bin";
-
     /** Queues above this many entries are too expensive to persist on every track start. */
-    static final int MAX_ORDER = 8192;
-    /** A played set bigger than this means the playlist is huge; start a new cycle instead. */
-    static final int MAX_PLAYED = 4096;
-    /** Previous-track history; older entries are dropped first. */
-    static final int MAX_HISTORY = 100;
+    static final int MAX_ORDER = PlayStateJava.MAX_ORDER;
 
-    String scope = "";
+    /** Mirror of the native queue order, kept so the UI can read it directly. */
     long[] order = new long[0];
     int index = -1;
-    final Set<Long> played = new HashSet<>();
-    final ArrayDeque<Long> history = new ArrayDeque<>();
+    String scope = "";
+
+    private long nm;                   // 0 = native unavailable, fallback in use
+    private PlayStateJava fallback;    // created only after a native failure
+    private List<Song> songsRef;       // last bound queue, used to rebuild the fallback
 
     /** FNV-1a over the identity fields; rel survives rescans, entry survives renames. */
     static long key(Song s) {
-        if (s == null) return 0L;
-        String rel = s.rel;
-        String entry = s.entry;
-        String file = s.file == null ? null : s.file.getAbsolutePath();
-        long h = 0xcbf29ce484222325L;
-        h = mix(h, rel);
-        h = mix(h, entry);
-        h = mix(h, file);
-        return h;
+        return PlayStateJava.key(s);
     }
 
-    private static long mix(long h, String s) {
-        if (s == null) s = "";
-        for (int i = 0; i < s.length(); i++) {
-            h ^= s.charAt(i);
-            h *= 0x100000001b3L;
+    static PlayState load() {
+        PlayState st = new PlayState();
+        if (NativeState.available()) {
+            try {
+                st.nm = NativeState.create(NativeState.file().getAbsolutePath());
+                if (st.nm != 0) {
+                    long[] keys = NativeState.keys(st.nm);
+                    st.order = keys == null ? new long[0] : keys;
+                    String scope = NativeState.scope(st.nm);
+                    st.scope = scope == null ? "" : scope;
+                    st.index = NativeState.index(st.nm);
+                    return st;
+                }
+            } catch (Throwable t) {
+                Logs.b("state: native load failed (" + t.getClass().getSimpleName() + "), using Java fallback");
+                st.nm = 0;
+            }
         }
-        h ^= 0x1f;
-        h *= 0x100000001b3L;
-        return h;
+        st.fallback = PlayStateJava.load();
+        if (st.fallback == null) st.fallback = new PlayStateJava();
+        st.order = st.fallback.order;
+        st.scope = st.fallback.scope;
+        st.index = st.fallback.index;
+        return st;
     }
 
     // ------------------------------------------------------------------ queue binding
 
-    /**
-     * Points the container at {@code songs}. Re-entering the same playlist keeps the played set
-     * (so a cycle survives pauses and restarts); a different playlist starts a fresh cycle.
-     */
     void bind(String scope, List<Song> songs) {
         String want = scope == null ? "" : scope;
-        boolean same = want.equals(this.scope) && this.order.length > 0;
         this.scope = want;
-        rebuildOrder(songs);
-        if (!same) {
-            played.clear();
-            history.clear();
-        }
-        index = -1;
-    }
-
-    private void rebuildOrder(List<Song> songs) {
-        int n = songs == null ? 0 : songs.size();
-        if (n > MAX_ORDER) {
-            order = new long[0];
-            Logs.b("state: queue too big to track (" + n + " > " + MAX_ORDER + ")");
-            return;
-        }
-        long[] next = new long[n];
-        for (int i = 0; i < n; i++) next[i] = key(songs.get(i));
-        order = next;
-    }
-
-    /**
-     * Follows a library rescan: the queue order may have changed, so positions are rebuilt from
-     * the recorded keys. Played keys and history stay valid because they are keyed by song.
-     */
-    void reindex(List<Song> songs, long currentKey) {
-        rebuildOrder(songs);
-        index = -1;
-        if (currentKey != 0L) {
-            for (int i = 0; i < order.length; i++) {
-                if (order[i] == currentKey) {
-                    index = i;
-                    break;
-                }
+        this.songsRef = songs;
+        this.index = -1;
+        this.order = keysOf(songs);
+        if (usingNative()) {
+            try {
+                NativeState.bind(nm, want, order, -1);
+                return;
+            } catch (Throwable t) {
+                degrade(t);
             }
         }
-        if (index < 0) index = 0;
+        fallback().bind(want, songs);
+    }
+
+    void reindex(List<Song> songs, long currentKey) {
+        this.songsRef = songs;
+        this.order = keysOf(songs);
+        int at = -1;
+        for (int i = 0; i < order.length; i++) {
+            if (order[i] == currentKey) {
+                at = i;
+                break;
+            }
+        }
+        this.index = at < 0 ? 0 : at;
+        if (usingNative()) {
+            try {
+                NativeState.reindex(nm, order, index);
+                return;
+            } catch (Throwable t) {
+                degrade(t);
+            }
+        }
+        fallback().reindex(songs, currentKey);
     }
 
     boolean trackable() {
         return order.length > 0;
     }
 
+    private static long[] keysOf(List<Song> songs) {
+        int n = songs == null ? 0 : songs.size();
+        if (n > MAX_ORDER) return new long[0];
+        long[] keys = new long[n];
+        for (int i = 0; i < n; i++) keys[i] = key(songs.get(i));
+        return keys;
+    }
+
     // ------------------------------------------------------------------ shuffle / prev
 
-    /**
-     * Picks the next position in shuffle mode: only songs not played in the current cycle. When
-     * every song has been played the cycle restarts (played set cleared), which is what makes a
-     * full pass through the playlist feel exhaustive instead of lottery-like.
-     */
     int pickShuffle(List<Song> songs, int currentIndex, Random rnd) {
         int n = songs == null ? 0 : songs.size();
         if (n <= 1) return n == 0 ? -1 : 0;
-        if (order.length != n) reindex(songs, key(index >= 0 && index < n ? songs.get(index) : null));
-        List<Integer> candidates = new ArrayList<>(n);
-        for (int i = 0; i < n; i++) {
-            if (i == currentIndex) continue;
-            if (order.length == n && played.contains(order[i])) continue;
-            candidates.add(i);
+        if (usingNative()) {
+            try {
+                if (order.length != n) {
+                    reindex(songs, currentIndex >= 0 && currentIndex < n ? key(songs.get(currentIndex)) : 0L);
+                }
+                int pick = NativeState.next(nm, currentIndex);
+                if (pick == -2) pick = NativeState.startRound(nm, currentIndex);
+                if (pick >= 0 && pick < n) return pick;
+            } catch (Throwable t) {
+                degrade(t);
+            }
         }
-        if (candidates.isEmpty()) {
-            // A complete pass: start over, still avoiding an immediate repeat of this track.
-            played.clear();
-            for (int i = 0; i < n; i++) if (i != currentIndex) candidates.add(i);
-            if (candidates.isEmpty()) return currentIndex;
-            Logs.b("shuffle: cycle complete, reshuffling " + n + " songs");
-        }
-        return candidates.get(rnd.nextInt(candidates.size()));
+        return fallback().pickShuffle(songs, currentIndex, rnd);
     }
 
-    /** Previous track in shuffle mode: the real history stack, newest first. */
     int pickPrevious(List<Song> songs) {
         int n = songs == null ? 0 : songs.size();
         if (n == 0) return -1;
-        while (!history.isEmpty()) {
-            long k = history.pollLast();
-            for (int i = 0; i < n; i++) {
-                if (key(songs.get(i)) == k) {
-                    if (i != index) return i;
-                    break;
-                }
+        if (usingNative()) {
+            try {
+                int prev = NativeState.prev(nm);
+                if (prev >= 0 && prev < n) return prev;
+            } catch (Throwable t) {
+                degrade(t);
             }
         }
-        // No usable history (first track of a cycle): fall back to the slot before this one.
-        return index <= 0 ? n - 1 : index - 1;
+        return fallback().pickPrevious(songs);
     }
 
-    /** Records the loaded position without touching the shuffle cycle (paused prime). */
     void markLoaded(List<Song> songs, int i) {
         if (i < 0 || songs == null || i >= songs.size()) return;
-        if (order.length != songs.size()) reindex(songs, key(songs.get(i)));
-        index = i;
-        save();
-    }
-
-    /** Records that the song at {@code i} actually started playing. */
-    void noteStarted(List<Song> songs, int i, int mode) {
-        if (i < 0 || songs == null || i >= songs.size()) return;
-        if (order.length != songs.size()) reindex(songs, key(songs.get(i)));
-        index = i;
-        if (mode == Pl.MODE_SHUFFLE) {
-            long k = key(songs.get(i));
-            if (!played.contains(k)) {
-                if (played.size() >= MAX_PLAYED) {
-                    Logs.b("shuffle: played set full, starting a new cycle");
-                    played.clear();
-                }
-                played.add(k);
+        this.songsRef = songs;
+        this.index = i;
+        if (usingNative()) {
+            try {
+                NativeState.setIndex(nm, i);
+                return;
+            } catch (Throwable t) {
+                degrade(t);
             }
         }
-        pushHistory(key(songs.get(i)));
-        save();
+        fallback().markLoaded(songs, i);
     }
 
-    private void pushHistory(long k) {
-        if (!history.isEmpty() && history.peekLast() == k) return;
-        history.addLast(k);
-        while (history.size() > MAX_HISTORY) history.pollFirst();
+    void noteStarted(List<Song> songs, int i, int mode) {
+        if (i < 0 || songs == null || i >= songs.size()) return;
+        this.songsRef = songs;
+        this.index = i;
+        if (usingNative()) {
+            try {
+                NativeState.mark(nm, i, mode == Pl.MODE_SHUFFLE);
+                NativeState.save(nm);
+                return;
+            } catch (Throwable t) {
+                degrade(t);
+            }
+        }
+        fallback().noteStarted(songs, i, mode);
     }
 
-    /** Forgets a track removed from disk so it cannot pin the cycle open. */
     void forget(long k) {
-        played.remove(k);
-        history.remove(k);
+        if (usingNative()) {
+            try {
+                NativeState.forget(nm, k);
+                return;
+            } catch (Throwable t) {
+                degrade(t);
+            }
+        }
+        fallback().forget(k);
     }
 
     void clear() {
         order = new long[0];
         index = -1;
-        played.clear();
-        history.clear();
-        save();
-    }
-
-    // ------------------------------------------------------------------ io
-
-    private static File file() {
-        App app = App.get();
-        return app == null ? null : new File(app.getFilesDir(), FILE);
-    }
-
-    /** Reads the saved state. Any truncation or format drift yields null instead of crashing. */
-    static PlayState load() {
-        File f = file();
-        if (f == null || !f.isFile()) return null;
-        byte[] raw = readAll(f);
-        if (raw == null) return null;
-        try {
-            DataInputStream in = new DataInputStream(new ByteArrayInputStream(raw));
-            if (in.readInt() != MAGIC) return null;
-            if (in.readInt() != VERSION) return null;
-            PlayState s = new PlayState();
-            s.scope = in.readUTF();
-            int n = in.readInt();
-            if (n < 0 || n > MAX_ORDER) return null;
-            s.order = new long[n];
-            for (int i = 0; i < n; i++) s.order[i] = in.readLong();
-            s.index = in.readInt();
-            int pn = in.readInt();
-            if (pn < 0 || pn > MAX_PLAYED * 4) return null;
-            for (int i = 0; i < pn; i++) s.played.add(in.readLong());
-            int hn = in.readInt();
-            if (hn < 0 || hn > MAX_HISTORY * 4) return null;
-            for (int i = 0; i < hn; i++) s.history.addLast(in.readLong());
-            return s;
-        } catch (IOException e) {
-            Logs.b("state: unreadable (" + e.getClass().getSimpleName() + ")");
-            return null;
-        }
-    }
-
-    void save() {
-        File f = file();
-        if (f == null) return;
-        try {
-            ByteArrayOutputStream buf = new ByteArrayOutputStream(64 + order.length * 8);
-            DataOutputStream out = new DataOutputStream(buf);
-            out.writeInt(MAGIC);
-            out.writeInt(VERSION);
-            out.writeUTF(scope);
-            out.writeInt(order.length);
-            for (long k : order) out.writeLong(k);
-            out.writeInt(index);
-            out.writeInt(played.size());
-            for (long k : played) out.writeLong(k);
-            out.writeInt(history.size());
-            for (long k : history) out.writeLong(k);
-            out.flush();
-            FileOutputStream fos = new FileOutputStream(f);
+        if (usingNative()) {
             try {
-                fos.write(buf.toByteArray());
-                fos.getFD().sync();
-            } finally {
-                fos.close();
+                NativeState.clear(nm);
+                return;
+            } catch (Throwable t) {
+                degrade(t);
             }
-        } catch (IOException e) {
-            Logs.b("state: save failed (" + e.getClass().getSimpleName() + ")");
         }
+        fallback().clear();
     }
 
-    private static byte[] readAll(File f) {
-        try {
-            FileInputStream in = new FileInputStream(f);
-            try {
-                byte[] data = new byte[(int) Math.min(f.length(), 1 << 20)];
-                int off = 0;
-                while (off < data.length) {
-                    int n = in.read(data, off, data.length - off);
-                    if (n < 0) break;
-                    off += n;
-                }
-                if (off == data.length) return data;
-                byte[] cut = new byte[off];
-                System.arraycopy(data, 0, cut, 0, off);
-                return cut;
-            } finally {
-                in.close();
-            }
-        } catch (IOException e) {
-            return null;
+    // ------------------------------------------------------------------ native plumbing
+
+    private boolean usingNative() {
+        return nm != 0 && fallback == null;
+    }
+
+    private PlayStateJava fallback() {
+        if (fallback == null) {
+            fallback = PlayStateJava.load();
+            if (fallback == null) fallback = new PlayStateJava();
+            if (songsRef != null) fallback.bind(scope, songsRef);
         }
+        return fallback;
+    }
+
+    /** A native call failed: switch this instance to the Java container and keep playing. */
+    private void degrade(Throwable t) {
+        Logs.b("state: native call failed (" + t.getClass().getSimpleName() + "), switching to Java fallback");
+        long stale = nm;
+        nm = 0;
+        if (stale != 0) {
+            try {
+                NativeState.close(stale);
+            } catch (Throwable ignored) {
+                // The handle is already unusable; nothing else to release.
+            }
+        }
+        if (songsRef != null) fallback().bind(scope, songsRef);
     }
 }

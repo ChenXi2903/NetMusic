@@ -86,7 +86,13 @@ if ($hasRes) {
 
 $unsigned = Join-Path $build 'base-unsigned.apk'
 Remove-Item -Force $unsigned -ErrorAction SilentlyContinue
-$linkArgs = @('link', '-o', $unsigned, '-I', $androidJar, '--manifest', "$root\app\src\main\AndroidManifest.xml",
+# The native play-state container needs its .so extracted at install time.
+$manifestSrc = "$root\app\src\main\AndroidManifest.xml"
+$manifestText = [IO.File]::ReadAllText($manifestSrc)
+$manifestText = $manifestText.Replace('android:allowBackup="false"', 'android:allowBackup="false"' + "`r`n        android:extractNativeLibs=`"true`"")
+$manifestBuild = Join-Path $build 'AndroidManifest.xml'
+[IO.File]::WriteAllText($manifestBuild, $manifestText, (New-Object System.Text.UTF8Encoding($false)))
+$linkArgs = @('link', '-o', $unsigned, '-I', $androidJar, '--manifest', $manifestBuild,
     '--min-sdk-version', "$minApi", '--target-sdk-version', '34',
     '--java', "$build\gen")
 Remove-Item -Recurse -Force "$build\gen" -ErrorAction SilentlyContinue
@@ -147,6 +153,16 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zip = [System.IO.Compression.ZipFile]::Open($unsigned, 'Update')
 try {
     [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $dex, 'classes.dex') | Out-Null
+    $jni = Join-Path $root 'app\src\main\jniLibs'
+    if (Test-Path $jni) {
+        foreach ($abiDir in Get-ChildItem $jni -Directory) {
+            foreach ($so in Get-ChildItem $abiDir.FullName -File -Filter *.so) {
+                $entry = "lib/$($abiDir.Name)/$($so.Name)"
+                [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $so.FullName, $entry) | Out-Null
+                Write-Host "[libs] $entry"
+            }
+        }
+    }
 } finally {
     $zip.Dispose()
 }

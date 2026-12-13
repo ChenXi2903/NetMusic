@@ -77,6 +77,20 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -KeystoreProps .
 
 `keys/` 与 `build/` 都在 `.gitignore` 里，**签名材料不要提交**。
 
+### 播放状态容器（native）
+
+随机不重复与「上一曲」的状态容器是 native 代码（`native-state/nmstate.c`），Java 侧只做调用：
+
+- 源码 `native-state/nmstate.c`（容器逻辑 + JNI 入口）、`native-state/NativeState.java` 同目录的
+  Java 声明在 `app/src/main/java/chenxi/netmusic/app/NativeState.java`；门面与 Java 回退分别是
+  `PlayState.java` / `PlayStateJava.java`。`libnmstate.so` 缺失或调用失败时自动降级到 Java 实现，
+  不会因为原生库问题中断播放。
+- 预编译好的 `libnmstate.so` 已提交在 `app/src/main/jniLibs/{arm64-v8a,armeabi-v7a}/`；改 C 代码后
+  用 NDK 重编（脚本 `native-state/build-libs.sh`，需把 `T` 指向本机 NDK 的 `toolchains/llvm/prebuilt/<host>/bin`），
+  再把产物放回上面两个目录。
+- 逻辑测试：`native-state/nmhost.c` 用 `gcc -O2 -o nmhost nmhost.c` 编译后直接跑（`./nmhost <可写目录>`），
+  覆盖整轮不重复、上一曲回退、断电式重载、损坏文件拒读、重扫保留已播、两首歌边界。
+
 ## 版本
 
 `version.txt` 是应用内「检查更新」读取的版本号（`raw.githubusercontent.com` 上的单行文本），
@@ -133,6 +147,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -KeystoreProps .
   操作说明里的格式列表同步修正。
 - `build.ps1` 删掉无效的 `--version-code / --version-name`（aapt2 只认 manifest）；
   构建脚本的重试只在 JVM 崩溃时生效，真正的编译错误立刻失败。
+- 随机不重复与「上一曲」的播放状态改由 native 容器（`libnmstate.so`）管理：按歌曲 key 记录已播
+  集合与轮次归档，跨轮次、跨重扫都不重复；上一曲按真实播放历史回退，不再依赖序号相邻。
+  容器文件损坏、被截断或版本不符时整体拒读并从未播状态开始，不会把半截数据当成有效状态；
+  原生库不可用时自动降级到 Java 实现。
 - 修掉「已导入歌曲」删除语义的两处错误文案（操作说明与 1.7 的 Release 说明）：删歌是允许的，
   会删掉音频文件并从所有歌单移除。
 - 顺带修掉分享面板里 6 个入口的标题乱码（`鍔犲叆姝屽崟` → `加入歌单`），这是 UTF-8
