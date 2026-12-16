@@ -805,8 +805,15 @@ public class Detail extends Activity {
             cover.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    pendingCover = new Row(s, Row.TYPE_SONG, null);
-                    pickCover();
+                    Sheets.confirm(Detail.this, "更换歌曲封面",
+                            "是否更换歌曲「" + s.displayTitle() + "」的封面图片？",
+                            new Runnable() {
+                                @Override
+                                public void run() {
+                                    pendingCover = new Row(s, Row.TYPE_SONG, null);
+                                    pickCover();
+                                }
+                            });
                 }
             });
             return row;

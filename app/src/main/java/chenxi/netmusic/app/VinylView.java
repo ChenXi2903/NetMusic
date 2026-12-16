@@ -21,7 +21,6 @@ public class VinylView extends View {
 
     private final Paint discPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint holePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint artPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path clip = new Path();
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -47,7 +46,6 @@ public class VinylView extends View {
     public VinylView(Context c, AttributeSet a) {
         super(c, a);
         ringPaint.setStyle(Paint.Style.STROKE);
-        holePaint.setColor(0xFF0B0C0F);
         artPaint.setFilterBitmap(true);
     }
 
@@ -114,10 +112,5 @@ public class VinylView extends View {
         }
         canvas.restore();
         canvas.restore();
-
-        holePaint.setColor(0xFF07080A);
-        canvas.drawCircle(cx, cy, r * 0.035f, holePaint);
-        holePaint.setColor(0xFF2A2E37);
-        canvas.drawCircle(cx, cy, r * 0.045f, holePaint);
     }
 }

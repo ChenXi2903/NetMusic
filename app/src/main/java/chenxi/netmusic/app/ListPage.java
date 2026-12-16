@@ -37,6 +37,10 @@ public class ListPage extends LinearLayout {
     private boolean managing;
     private PlaylistAdapter adapter;
 
+    private boolean dragging;
+    private Playlist dragPlaylist;
+    private View dragOverlay;
+
     public ListPage(Main host) {
         super(host);
         this.host = host;
@@ -109,17 +113,7 @@ public class ListPage extends LinearLayout {
                 }
             }
         });
-        list.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
-            @Override
-            public boolean onItemLongClick(AdapterView<?> a, View v, int position, long id) {
-                Playlist p = rows.get(position);
-                if (!p.isSystem()) {
-                    showItemMenu(v, p);
-                    return true;
-                }
-                return false;
-            }
-        });
+        enableDrag();
         body.addView(list, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -171,6 +165,9 @@ public class ListPage extends LinearLayout {
     }
 
     void refresh() {
+        // A background scan tick during a drag would snap the rows back to the stored order and
+        // strand the overlay; the drag ends with an explicit refresh that picks up any changes.
+        if (dragging) return;
         // Keep the scroll position: menu actions (rename / reorder / delete) all funnel through
         // here, and jumping back to the first row on every action is what made the list feel
         // broken. Sorting by key also means the row under the finger usually stays in place.
@@ -196,6 +193,88 @@ public class ListPage extends LinearLayout {
                 }
             }
         }
+    }
+
+    // ------------------------------------------------------------------ drag sort
+
+    /**
+     * Long-press starts a drag, same gesture as the song list: an overlay copy follows the finger
+     * and the playlist is re-inserted at the row it currently hovers. The new order is written
+     * once on release through Lib.movePlaylist.
+     */
+    private void enableDrag() {
+        list.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
+            @Override
+            public boolean onItemLongClick(AdapterView<?> parent, View view, int pos, long id) {
+                if (managing || pos < 0 || pos >= rows.size()) return false;
+                startDrag(rows.get(pos));
+                return true;
+            }
+        });
+        list.setOnTouchListener(new View.OnTouchListener() {
+            @Override
+            public boolean onTouch(View v, android.view.MotionEvent e) {
+                if (!dragging) return false;
+                if (e.getActionMasked() == android.view.MotionEvent.ACTION_MOVE) {
+                    updateDrag(e.getRawY());
+                } else if (e.getActionMasked() == android.view.MotionEvent.ACTION_UP
+                        || e.getActionMasked() == android.view.MotionEvent.ACTION_CANCEL) {
+                    endDrag();
+                }
+                return true;
+            }
+        });
+    }
+
+    private void startDrag(Playlist p) {
+        dragPlaylist = p;
+        dragging = true;
+        dragOverlay = Ui.text(host, p.name, 16, Ui.TEXT);
+        dragOverlay.setBackground(Ui.round(Ui.CARD2, 12));
+        dragOverlay.setPadding(Ui.dp(16), Ui.dp(12), Ui.dp(16), Ui.dp(12));
+        dragOverlay.setAlpha(0.95f);
+        ViewGroup decor = (ViewGroup) host.getWindow().getDecorView();
+        int width = Math.max(Ui.dp(160), list.getWidth() - Ui.dp(40));
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(width, Ui.dp(52));
+        lp.leftMargin = Ui.dp(20);
+        decor.addView(dragOverlay, lp);
+        dragOverlay.setY(list.getTop() + Ui.dp(60));
+        host.toast("拖动到目标位置松手");
+    }
+
+    /** Moves the dragged playlist while the finger is over another row. */
+    private void updateDrag(float rawY) {
+        if (dragOverlay == null || dragPlaylist == null) return;
+        dragOverlay.setY(rawY - Ui.dp(26));
+        int[] loc = new int[2];
+        list.getLocationOnScreen(loc);
+        int y = (int) (rawY - loc[1]);
+        int pos = list.pointToPosition(list.getWidth() / 2, y);
+        if (pos < 0 || pos >= rows.size()) return;
+        Playlist target = rows.get(pos);
+        if (target == dragPlaylist) return;
+        int from = rows.indexOf(dragPlaylist);
+        int to = rows.indexOf(target);
+        if (from < 0 || to < 0 || from == to) return;
+        rows.remove(from);
+        rows.add(to, dragPlaylist);
+        adapter.notifyDataSetChanged();
+    }
+
+    private void endDrag() {
+        if (dragOverlay != null) {
+            ViewGroup decor = (ViewGroup) host.getWindow().getDecorView();
+            decor.removeView(dragOverlay);
+            dragOverlay = null;
+        }
+        Playlist moved = dragPlaylist;
+        dragging = false;
+        dragPlaylist = null;
+        if (moved != null) {
+            int idx = rows.indexOf(moved);
+            if (idx >= 0) Lib.get(host).movePlaylist(moved, idx);
+        }
+        refresh();
     }
 
     private void toggleManage() {
@@ -400,7 +479,14 @@ public class ListPage extends LinearLayout {
             cover.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    host.pickPlaylistCover(p);
+                    Sheets.confirm(host, "更换歌单封面",
+                            "是否更换歌单「" + p.name + "」的封面图片？",
+                            new Runnable() {
+                                @Override
+                                public void run() {
+                                    host.pickPlaylistCover(p);
+                                }
+                            });
                 }
             });
 
