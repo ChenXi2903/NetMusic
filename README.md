@@ -127,13 +127,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -KeystoreProps .
 
 ## 更新记录
 
-### 1.10
+### 2.0
 
 主功能变更：随机模式下一曲回到前进历史、底部播放图标重绘、有界返回栈与返回桌面二次确认；
 整套界面重构为哑光深色风格（5 个强调色 × 2 种底色、悬浮 Dock、全自绘弹窗与 Toast、设置二级页）；
 播放进度条滑块两端不再被裁切，返回栈在系统回收底层页面后仍能正确回退。
 
-> 已在 2027-01-01 发布为 [Release 1.10](https://github.com/ChenXi2903/NetMusic/releases/tag/v1.10)。
+> 已在 2027-01-01 发布为 [Release 2.0](https://github.com/ChenXi2903/NetMusic/releases/tag/v2.0)。
 
 - UI 大重构（哑光版）：去掉早期偏 Aero 的独立玻璃块（白色高光罩、透镜光斑、方向性亮边），改为**整页共用一块环境光画布**，
   内容直接绘在画布或分组面板上；材质只保留半透明填充 + 1dp 细描边，不再每个控件套一层玻璃。

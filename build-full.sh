@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Full build (Linux port of build-full.ps1): same sources as the lean build, repackaged,
 # plus the FFmpeg software decoder. No Gradle, no network.
-# Usage: ./build-full.sh [--version-code 11] [--version-name 1.10] [--keystore-props <file>]
+# Usage: ./build-full.sh [--version-code 12] [--version-name 2.0] [--keystore-props <file>]
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -17,8 +17,8 @@ FULL_EXTRA="$ROOT/full-line/java"
 FULL_LIBS="$ROOT/full-line/libs"
 MIN_API=27
 
-VERSION_CODE="11"
-VERSION_NAME="1.10"
+VERSION_CODE="12"
+VERSION_NAME="2.0"
 KEYSTORE_PROPS=""
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -81,8 +81,8 @@ manifest = open(src, encoding="utf-8").read()
 manifest = manifest.replace('package="chenxi.netmusic.app"', 'package="chenxi.netmusic.full"')
 # Provider authorities must move with the package.
 manifest = manifest.replace('chenxi.netmusic.app', 'chenxi.netmusic.full')
-manifest = manifest.replace('android:versionCode="11"', f'android:versionCode="{code}"')
-manifest = manifest.replace('android:versionName="1.10"', f'android:versionName="{name}"')
+manifest = manifest.replace('android:versionCode="12"', f'android:versionCode="{code}"')
+manifest = manifest.replace('android:versionName="2.0"', f'android:versionName="{name}"')
 manifest = manifest.replace('android:label="NetMusic+"', 'android:label="NetMusic+ FULL"')
 manifest = manifest.replace('android:allowBackup="false"',
                             'android:allowBackup="false"\n        android:extractNativeLibs="true"')
