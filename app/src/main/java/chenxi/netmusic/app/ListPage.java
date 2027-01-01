@@ -45,14 +45,13 @@ public class ListPage extends LinearLayout {
         super(host);
         this.host = host;
         setOrientation(VERTICAL);
-        setBackgroundColor(Ui.BG);
 
         // header
         LinearLayout header = new LinearLayout(host);
         header.setOrientation(HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(Ui.dp(12), Ui.dp(4), Ui.dp(4), Ui.dp(4));
-        header.setMinimumHeight(Ui.dp(56));
+        header.setPadding(Ui.dp(8), Ui.dp(6), Ui.dp(6), Ui.dp(6));
+        header.setMinimumHeight(Ui.dp(58));
 
         ImageView search = Ui.tapIcon(host, R.drawable.ic_search, Ui.ICON_MD, Ui.TEXT);
         search.setOnClickListener(new View.OnClickListener() {
@@ -63,7 +62,7 @@ public class ListPage extends LinearLayout {
         });
         header.addView(search);
 
-        TextView title = Ui.bold(host, "我的歌单", 22, Ui.TEXT);
+        TextView title = Ui.bold(host, "我的歌单", 24, Ui.TEXT);
         header.addView(title, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
@@ -76,7 +75,7 @@ public class ListPage extends LinearLayout {
         });
         header.addView(manageBtn);
 
-        ImageView plus = Ui.tapIcon(host, R.drawable.ic_plus, Ui.ICON_MD, Ui.TEXT);
+        ImageView plus = Ui.tapIcon(host, R.drawable.ic_plus, Ui.ICON_MD, Ui.ACCENT_LIGHT);
         plus.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -84,15 +83,22 @@ public class ListPage extends LinearLayout {
             }
         });
         header.addView(plus);
-        addView(header, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hlp.leftMargin = Ui.dp(12);
+        hlp.rightMargin = Ui.dp(12);
+        hlp.topMargin = Ui.dp(10);
+        addView(header, hlp);
 
-        // list
+        // list: one shared panel, rows drawn straight on it with hairline separators
         FrameLayout body = new FrameLayout(host);
         list = new ListView(host);
-        list.setDivider(null);
-        list.setPadding(Ui.dp(10), Ui.dp(2), Ui.dp(10), Ui.dp(10));
-        list.setClipToPadding(false);
+        list.setDivider(new ColorDrawable(Ui.hairline()));
+        list.setDividerHeight(Math.max(1, Ui.dp(1)));
+        list.setBackground(Ui.panel(26));
+        list.setPadding(Ui.dp(8), Ui.dp(6), Ui.dp(8), Ui.dp(6));
+        list.setClipToPadding(true);
+        list.setVerticalScrollBarEnabled(false);
         adapter = new PlaylistAdapter();
         list.setAdapter(adapter);
         list.setOnItemClickListener(new AdapterView.OnItemClickListener() {
@@ -114,10 +120,15 @@ public class ListPage extends LinearLayout {
             }
         });
         enableDrag();
-        body.addView(list, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        FrameLayout.LayoutParams listLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        listLp.leftMargin = Ui.dp(12);
+        listLp.rightMargin = Ui.dp(12);
+        listLp.topMargin = Ui.dp(4);
+        listLp.bottomMargin = Ui.dp(10);
+        body.addView(list, listLp);
 
-        empty = Ui.text(host, "还没有歌单，点右上角 + 添加", 13, Ui.DIM);
+        empty = Ui.text(host, "还没有歌单，点右上角 + 添加", 13.5f, Ui.DIM);
         empty.setGravity(Gravity.CENTER);
         body.addView(empty, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -128,14 +139,12 @@ public class ListPage extends LinearLayout {
         // manage delete bar
         deleteBar = new LinearLayout(host);
         deleteBar.setOrientation(HORIZONTAL);
-        deleteBar.setGravity(Gravity.CENTER);
-        deleteBar.setBackgroundColor(0xFF101216);
+        deleteBar.setGravity(Gravity.CENTER_VERTICAL);
+        deleteBar.setBackground(Ui.glassStrong(22));
         deleteBar.setPadding(Ui.dp(12), Ui.dp(10), Ui.dp(12), Ui.dp(10));
         deleteBar.setVisibility(GONE);
 
-        allBtn = Ui.bold(host, "全选", 14, Ui.TEXT);
-        allBtn.setBackground(Ui.round(Ui.CARD2, 12));
-        Ui.pad(allBtn, 18, 10, 18, 10);
+        allBtn = Ui.pill(host, "全选", false);
         allBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -144,9 +153,8 @@ public class ListPage extends LinearLayout {
         });
         deleteBar.addView(allBtn);
 
-        TextView del = Ui.bold(host, "删除所选", 14, 0xFFFFFFFF);
-        del.setBackground(Ui.round(Ui.ACCENT, 12));
-        Ui.pad(del, 18, 10, 18, 10);
+        TextView del = Ui.pill(host, "删除所选", true);
+        del.setBackground(Ui.glassDanger(18));
         del.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -157,11 +165,15 @@ public class ListPage extends LinearLayout {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         delLp.leftMargin = Ui.dp(10);
         deleteBar.addView(del, delLp);
-        deleteLabel = Ui.text(host, "已选 0 项", 12, Ui.DIM);
+        deleteLabel = Ui.text(host, "已选 0 项", 12.5f, Ui.DIM);
         deleteLabel.setPadding(Ui.dp(14), 0, 0, 0);
         deleteBar.addView(deleteLabel);
-        addView(deleteBar, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams dbp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dbp.leftMargin = Ui.dp(12);
+        dbp.rightMargin = Ui.dp(12);
+        dbp.bottomMargin = Ui.dp(10);
+        addView(deleteBar, dbp);
     }
 
     void refresh() {
@@ -229,8 +241,8 @@ public class ListPage extends LinearLayout {
     private void startDrag(Playlist p) {
         dragPlaylist = p;
         dragging = true;
-        dragOverlay = Ui.text(host, p.name, 16, Ui.TEXT);
-        dragOverlay.setBackground(Ui.round(Ui.CARD2, 12));
+        dragOverlay = Ui.bold(host, p.name, 16, Ui.TEXT);
+        dragOverlay.setBackground(Ui.glassStrong(18));
         dragOverlay.setPadding(Ui.dp(16), Ui.dp(12), Ui.dp(16), Ui.dp(12));
         dragOverlay.setAlpha(0.95f);
         ViewGroup decor = (ViewGroup) host.getWindow().getDecorView();
@@ -292,7 +304,8 @@ public class ListPage extends LinearLayout {
             int total = selectableCount();
             boolean all = total > 0 && selected.size() >= total;
             allBtn.setText(all ? "取消全选" : "全选");
-            allBtn.setTextColor(all ? Ui.ACCENT : Ui.TEXT);
+            allBtn.setTextColor(Ui.TEXT);
+            allBtn.setBackground(Ui.chipBg(false, 18));
         }
     }
 
@@ -444,7 +457,7 @@ public class ListPage extends LinearLayout {
                 row = new LinearLayout(host);
                 row.setOrientation(HORIZONTAL);
                 row.setGravity(Gravity.CENTER_VERTICAL);
-                Ui.pad(row, 6, 8, 6, 8);
+                Ui.pad(row, 10, 11, 8, 11);
             } else {
                 row = (LinearLayout) convertView;
             }
@@ -455,14 +468,14 @@ public class ListPage extends LinearLayout {
                 ImageView mark = Ui.icon(host,
                         selected.contains(p.key) ? R.drawable.ic_check : R.drawable.ic_music,
                         Ui.ICON_SM, selected.contains(p.key) ? Ui.ACCENT : Ui.DIM);
-                mark.setPadding(Ui.dp(8), 0, Ui.dp(10), 0);
+                mark.setPadding(Ui.dp(4), 0, Ui.dp(8), 0);
                 row.addView(mark);
             }
 
             ImageView cover = new ImageView(host);
             cover.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(60), Ui.dp(60)));
             cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            cover.setBackground(Ui.round(Ui.CARD2, 10));
+            cover.setBackground(Ui.glassSoft(16));
             if (p.cover != null) {
                 Bitmap bm = Meta.load(p.cover, 200);
                 if (bm != null) cover.setImageBitmap(bm);
@@ -473,7 +486,7 @@ public class ListPage extends LinearLayout {
                 Art.loadInto(cover, p.coverSong == null ? null : p.coverSong.file, 200, R.drawable.ic_cover);
             }
             cover.setClipToOutline(true);
-            cover.setOutlineProvider(new ViewOutlineProviderCompat(10));
+            cover.setOutlineProvider(new ViewOutlineProviderCompat(16));
             row.addView(cover);
 
             cover.setOnClickListener(new View.OnClickListener() {
@@ -492,10 +505,10 @@ public class ListPage extends LinearLayout {
 
             LinearLayout texts = new LinearLayout(host);
             texts.setOrientation(VERTICAL);
-            texts.setPadding(Ui.dp(12), 0, 0, 0);
-            TextView name = Ui.text(host, p.name, 17, Ui.TEXT);
+            texts.setPadding(Ui.dp(13), 0, 0, 0);
+            TextView name = Ui.bold(host, p.name, 16.5f, Ui.TEXT);
             name.setSingleLine(true);
-            TextView sub = Ui.text(host, p.count() + " 首 · " + Ui.time(p.totalMs), 13, Ui.DIM);
+            TextView sub = Ui.text(host, p.count() + " 首 · " + Ui.time(p.totalMs), 12.5f, Ui.DIM);
             texts.addView(name);
             texts.addView(sub);
             row.addView(texts, new LinearLayout.LayoutParams(0,

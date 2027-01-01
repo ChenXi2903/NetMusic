@@ -139,7 +139,7 @@ public final class Perms {
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             a.startActivity(i);
         } catch (Exception e) {
-            android.widget.Toast.makeText(a, "无法打开系统设置", android.widget.Toast.LENGTH_SHORT).show();
+            Ui.toast(a, "无法打开系统设置");
         }
     }
 }

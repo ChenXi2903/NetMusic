@@ -316,16 +316,34 @@ public final class Pl {
         startAt(i, autoStart, soft);
     }
 
+    /**
+     * Starts a track reached through the history buttons. The state container already moved its
+     * history/forward cursor in pickPrevious()/pickForward(), so noteStarted() must not record a
+     * fresh start here (that would push the track back onto the history and clear forward).
+     */
+    private void startFromHistory(int i) {
+        boolean soft = false;
+        if (Engines.softAvailable() && i >= 0 && i < queue.size()) {
+            Song s = queue.get(i);
+            if (s != null && s.file != null) soft = Paths.softOnly(Paths.extOf(s.file.getName()));
+        }
+        startAt(i, true, soft, true);
+    }
+
     private void startAt(int i, boolean autoStart, boolean soft) {
+        startAt(i, autoStart, soft, false);
+    }
+
+    private void startAt(int i, boolean autoStart, boolean soft, boolean fromHistory) {
         if (queue.isEmpty()) return;
         if (i < 0) i = 0;
         if (i >= queue.size()) i = 0;
         index = i;
         current = queue.get(i);
         if (autoStart) {
-            state().noteStarted(queue, i, mode);
+            if (!fromHistory) state().noteStarted(queue, i, mode);
         } else {
-            state().markLoaded(queue, i);
+            state().markLoaded(queue, i, mode == MODE_SHUFFLE);
         }
         prepared = false;
         releasePlayer();
@@ -391,9 +409,8 @@ public final class Pl {
                     try {
                         android.content.Context c = App.get();
                         if (c != null) {
-                            android.widget.Toast.makeText(c,
-                                    "这个文件解不开：" + (current == null ? "?" : current.file.getName()),
-                                    android.widget.Toast.LENGTH_SHORT).show();
+                            Ui.toast(c,
+                                    "这个文件解不开：" + (current == null ? "?" : current.file.getName()));
                         }
                     } catch (Throwable t) {
                         Logs.b("play: error callback failed (" + t.getClass().getSimpleName() + ")");
@@ -406,9 +423,7 @@ public final class Pl {
                         try {
                             android.content.Context c = App.get();
                             if (c != null) {
-                                android.widget.Toast.makeText(c, "连续 " + consecutiveErrors
-                                                + " 首无法播放，已停止",
-                                        android.widget.Toast.LENGTH_SHORT).show();
+                                Ui.toast(c, "连续 " + consecutiveErrors + " 首无法播放，已停止");
                             }
                         } catch (Throwable t) {
                             Logs.b("play: toast failed (" + t.getClass().getSimpleName() + ")");
@@ -516,6 +531,15 @@ public final class Pl {
             startAt(Math.min(index, queue.size() - 1));
             return;
         }
+        if (queue.size() > 1) {
+            // After prev(), next returns along the forward stack to the track we just left,
+            // whatever the play mode; only an exhausted stack falls back to the mode's rule.
+            int fwd = state().pickForward(queue, mode == MODE_SHUFFLE);
+            if (fwd >= 0) {
+                startFromHistory(fwd);
+                return;
+            }
+        }
         int next;
         if (mode == MODE_SHUFFLE && queue.size() > 1) {
             // Only songs the current cycle has not played yet; reshuffles once every song is done.
@@ -548,15 +572,17 @@ public final class Pl {
             startAt(Math.min(index, queue.size() - 1));
             return;
         }
-        if (mode == MODE_SHUFFLE && queue.size() > 1) {
-            int prev = state().pickPrevious(queue);
-            if (prev < 0) {
-                Logs.b("prev ignored: no usable history");
+        // History-based previous in every mode: shuffle uses it as the real back stack, list and
+        // single modes match it for sequential playback while still wrapping correctly when the
+        // history is empty. The track we leave goes onto the forward stack for next().
+        if (state().trackable()) {
+            int prev = state().pickPrevious(queue, mode == MODE_SHUFFLE);
+            if (prev >= 0) {
+                startFromHistory(prev);
                 return;
             }
-            startAt(prev);
-            return;
         }
+        // Untracked (a queue above MAX_ORDER): plain queue order still has to work.
         int prev = index - 1;
         if (prev < 0) prev = queue.size() - 1;
         startAt(prev);
@@ -696,7 +722,7 @@ public final class Pl {
         }
         // Positions may have shifted with the rescan; rebuild them from the recorded keys.
         state().reindex(queue, PlayState.key(current));
-        state().markLoaded(queue, index);
+        state().markLoaded(queue, index, mode == MODE_SHUFFLE);
     }
 
     /** Same track across library rescans: rel and entry survive, object identity does not. */
@@ -722,7 +748,7 @@ public final class Pl {
                 playlistKey = p.key;
                 playlistName = p.name;
                 state().bind(p.key, queue);
-                state().markLoaded(queue, i);
+                state().markLoaded(queue, i, mode == MODE_SHUFFLE);
                 pending = null;
                 fireState();
                 return;

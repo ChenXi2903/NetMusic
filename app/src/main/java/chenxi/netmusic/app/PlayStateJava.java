@@ -21,7 +21,7 @@ import java.util.Set;
  * <p>Persisted layout (big endian, private format, one file per install):
  * <pre>
  *   int   magic     0x4E4D5031 ("NMP1")
- *   int   version   1
+ *   int   version   2
  *   utf   scope     playlist key, "" for a one-off queue
  *   int   count     queue entries (0 when the queue is too big to track)
  *   long[count]     queue order, each entry the stable key of one song
@@ -29,7 +29,9 @@ import java.util.Set;
  *   int   playedN   number of played keys (the shuffle cycle)
  *   long[playedN]   keys already played in this cycle
  *   int   histN     number of history keys, oldest first
- *   long[histN]     keys in the order they were played
+ *   long[histN]     keys in the order they were played (current track at the tail)
+ *   int   fwdN      number of forward keys, nearest next last
+ *   long[fwdN]      tracks to return to when next() follows a previous() step
  * </pre>
  *
  * <p>The order section is what the previous/next buttons follow: after a library rescan the
@@ -45,7 +47,7 @@ import java.util.Set;
 final class PlayStateJava {
 
     private static final int MAGIC = 0x4E4D5031;
-    private static final int VERSION = 1;
+    private static final int VERSION = 2;
     private static final String FILE = "playstate.bin";
 
     /** Queues above this many entries are too expensive to persist on every track start. */
@@ -60,6 +62,7 @@ final class PlayStateJava {
     int index = -1;
     final Set<Long> played = new HashSet<>();
     final ArrayDeque<Long> history = new ArrayDeque<>();
+    final ArrayDeque<Long> forward = new ArrayDeque<>();
 
     /** FNV-1a over the identity fields; rel survives rescans, entry survives renames. */
     static long key(Song s) {
@@ -99,6 +102,7 @@ final class PlayStateJava {
         if (!same) {
             played.clear();
             history.clear();
+            forward.clear();
         }
         index = -1;
     }
@@ -164,28 +168,99 @@ final class PlayStateJava {
         return candidates.get(rnd.nextInt(candidates.size()));
     }
 
-    /** Previous track in shuffle mode: the real history stack, newest first. */
-    int pickPrevious(List<Song> songs) {
+    /**
+     * Previous track in shuffle mode: the real history stack, newest first. The track we leave
+     * is pushed onto the forward stack so the following next() returns to it instead of rolling
+     * a fresh random track.
+     */
+    int pickPrevious(List<Song> songs, boolean inCycle) {
         int n = songs == null ? 0 : songs.size();
         if (n == 0) return -1;
+        if (n == 1) {
+            index = 0;
+            return 0;
+        }
+        long curKey = index >= 0 && index < n ? key(songs.get(index)) : 0L;
+        if (!history.isEmpty() && (curKey == 0L || history.peekLast() == curKey)) {
+            if (curKey == 0L) curKey = history.pollLast();
+            else history.pollLast();
+        }
+        int target = -1;
+        long targetKey = 0L;
         while (!history.isEmpty()) {
             long k = history.pollLast();
-            for (int i = 0; i < n; i++) {
-                if (key(songs.get(i)) == k) {
-                    if (i != index) return i;
-                    break;
-                }
-            }
+            int idx = positionOf(songs, k);
+            if (idx < 0 || idx == index || (curKey != 0L && k == curKey)) continue;
+            target = idx;
+            targetKey = k;
+            break;
         }
-        // No usable history (first track of a cycle): fall back to the slot before this one.
-        return index <= 0 ? n - 1 : index - 1;
+        if (target >= 0) {
+            history.addLast(targetKey);
+            if (curKey != 0L) pushForward(curKey);
+            if (inCycle) addPlayed(targetKey);
+            index = target;
+            save();
+            return target;
+        }
+        // No usable history: fall back to the slot before this one, still filling forward.
+        int base = index >= 0 && index < n ? index : n - 1;
+        int fb = base <= 0 ? n - 1 : base - 1;
+        if (fb < 0) fb = 0;
+        if (index >= 0 && index < n && fb == index) return -1;
+        long fbKey = key(songs.get(fb));
+        if (curKey != 0L) pushForward(curKey);
+        if (inCycle) addPlayed(fbKey);
+        if (history.isEmpty() || history.peekLast() != fbKey) pushHistory(fbKey);
+        index = fb;
+        save();
+        return fb;
     }
 
-    /** Records the loaded position without touching the shuffle cycle (paused prime). */
-    void markLoaded(List<Song> songs, int i) {
+    /** Next forward track after a prev(); -1 when there is nothing ahead to return to. */
+    int pickForward(List<Song> songs, boolean inCycle) {
+        int n = songs == null ? 0 : songs.size();
+        if (n == 0) return -1;
+        long curKey = index >= 0 && index < n ? key(songs.get(index)) : 0L;
+        while (!forward.isEmpty()) {
+            long k = forward.pollLast();
+            int idx = positionOf(songs, k);
+            if (idx < 0 || (curKey != 0L && idx == index) || (curKey != 0L && k == curKey)) continue;
+            if (curKey != 0L && (history.isEmpty() || history.peekLast() != curKey)) {
+                pushHistory(curKey);
+            }
+            if (history.isEmpty() || history.peekLast() != k) pushHistory(k);
+            if (inCycle) addPlayed(k);
+            index = idx;
+            save();
+            return idx;
+        }
+        return -1;
+    }
+
+    private static int positionOf(List<Song> songs, long k) {
+        for (int i = 0; i < songs.size(); i++) {
+            if (key(songs.get(i)) == k) return i;
+        }
+        return -1;
+    }
+
+    /**
+     * Records a displayed track that was not reached through next()/prev() (the paused first
+     * track on launch, or a queue refresh). It joins the navigation history the first time, so
+     * prev() after the first next() returns to the track the home screen showed, and while
+     * shuffle is active it is added to the played set so the cycle cannot repeat it.
+     */
+    void markLoaded(List<Song> songs, int i, boolean inCycle) {
         if (i < 0 || songs == null || i >= songs.size()) return;
         if (order.length != songs.size()) reindex(songs, key(songs.get(i)));
         index = i;
+        long k = key(songs.get(i));
+        if (history.isEmpty() || history.peekLast() != k) {
+            pushHistory(k);
+            forward.clear();
+        }
+        if (inCycle) addPlayed(k);
         save();
     }
 
@@ -194,18 +269,22 @@ final class PlayStateJava {
         if (i < 0 || songs == null || i >= songs.size()) return;
         if (order.length != songs.size()) reindex(songs, key(songs.get(i)));
         index = i;
-        if (mode == Pl.MODE_SHUFFLE) {
-            long k = key(songs.get(i));
-            if (!played.contains(k)) {
-                if (played.size() >= MAX_PLAYED) {
-                    Logs.b("shuffle: played set full, starting a new cycle");
-                    played.clear();
-                }
-                played.add(k);
-            }
+        long k = key(songs.get(i));
+        if (mode == Pl.MODE_SHUFFLE) addPlayed(k);
+        if (history.isEmpty() || history.peekLast() != k) {
+            pushHistory(k);
+            forward.clear();
         }
-        pushHistory(key(songs.get(i)));
         save();
+    }
+
+    private void addPlayed(long k) {
+        if (played.contains(k)) return;
+        if (played.size() >= MAX_PLAYED) {
+            Logs.b("shuffle: played set full, starting a new cycle");
+            played.clear();
+        }
+        played.add(k);
     }
 
     private void pushHistory(long k) {
@@ -214,10 +293,18 @@ final class PlayStateJava {
         while (history.size() > MAX_HISTORY) history.pollFirst();
     }
 
+    private void pushForward(long k) {
+        if (k == 0L) return;
+        if (!forward.isEmpty() && forward.peekLast() == k) return;
+        forward.addLast(k);
+        while (forward.size() > MAX_HISTORY) forward.pollFirst();
+    }
+
     /** Forgets a track removed from disk so it cannot pin the cycle open. */
     void forget(long k) {
         played.remove(k);
-        history.remove(k);
+        while (history.remove(k)) { /* remove every occurrence */ }
+        while (forward.remove(k)) { /* remove every occurrence */ }
     }
 
     void clear() {
@@ -225,6 +312,7 @@ final class PlayStateJava {
         index = -1;
         played.clear();
         history.clear();
+        forward.clear();
         save();
     }
 
@@ -258,6 +346,9 @@ final class PlayStateJava {
             int hn = in.readInt();
             if (hn < 0 || hn > MAX_HISTORY * 4) return null;
             for (int i = 0; i < hn; i++) s.history.addLast(in.readLong());
+            int fn = in.readInt();
+            if (fn < 0 || fn > MAX_HISTORY * 4) return null;
+            for (int i = 0; i < fn; i++) s.forward.addLast(in.readLong());
             return s;
         } catch (IOException e) {
             Logs.b("state: unreadable (" + e.getClass().getSimpleName() + ")");
@@ -281,6 +372,8 @@ final class PlayStateJava {
             for (long k : played) out.writeLong(k);
             out.writeInt(history.size());
             for (long k : history) out.writeLong(k);
+            out.writeInt(forward.size());
+            for (long k : forward) out.writeLong(k);
             out.flush();
             FileOutputStream fos = new FileOutputStream(f);
             try {

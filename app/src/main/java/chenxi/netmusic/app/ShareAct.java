@@ -1,8 +1,6 @@
 package chenxi.netmusic.app;
 
 import android.app.Activity;
-import android.app.AlertDialog;
-import android.content.DialogInterface;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
@@ -71,25 +69,21 @@ public final class ShareAct extends Activity {
         for (String k : keys) labels.add(Paths.displayOf(k));
         labels.add("新建歌单…");
 
-        new AlertDialog.Builder(this)
-                .setTitle("加入歌单")
-                .setItems(labels.toArray(new String[0]), new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface d, int which) {
-                        if (which < keys.size()) {
-                            start(uris, new File(Paths.playlistsDir(), keys.get(which)));
-                        } else {
-                            newPlaylist(uris);
-                        }
-                    }
-                })
-                .setNegativeButton("取消", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface d, int which) {
-                        finish();
-                    }
-                })
-                .show();
+        Sheets.choiceCancelable(this, "加入歌单", labels.toArray(new String[0]), new Sheets.OnIndex() {
+            @Override
+            public void on(int which) {
+                if (which < keys.size()) {
+                    start(uris, new File(Paths.playlistsDir(), keys.get(which)));
+                } else {
+                    newPlaylist(uris);
+                }
+            }
+        }, new Runnable() {
+            @Override
+            public void run() {
+                finish();
+            }
+        });
     }
 
     private void newPlaylist(final List<Uri> uris) {

@@ -103,14 +103,21 @@ public final class Tasks {
                     (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm == null) return;
             if (Build.VERSION.SDK_INT >= 26) {
-                NotificationChannel ch = new NotificationChannel(
-                        CHANNEL, "后台任务", NotificationManager.IMPORTANCE_LOW);
-                ch.setShowBadge(false);
-                ch.setSound(null, null);
-                nm.createNotificationChannel(ch);
+                NotificationChannel existing = nm.getNotificationChannel(CHANNEL);
+                if (existing == null) {
+                    NotificationChannel ch = new NotificationChannel(
+                            CHANNEL, "后台进度", NotificationManager.IMPORTANCE_HIGH);
+                    ch.setDescription("导入、导出与存储迁移的实时进度（焦点通知）");
+                    ch.setShowBadge(false);
+                    ch.setSound(null, null);
+                    ch.enableVibration(false);
+                    ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+                    nm.createNotificationChannel(ch);
+                }
             }
             Intent open = new Intent(ctx, Main.class);
-            open.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            open.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            open.putExtra("tab", Main.TAB_PLAY);
             int flags = Build.VERSION.SDK_INT >= 23
                     ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
                     : PendingIntent.FLAG_UPDATE_CURRENT;
@@ -120,13 +127,24 @@ public final class Tasks {
                     ? new Notification.Builder(ctx, CHANNEL)
                     : new Notification.Builder(ctx);
             b.setSmallIcon(android.R.drawable.stat_sys_download);
+            b.setColor(Ui.ACCENT);
             b.setContentTitle(title);
-            b.setContentText(text == null ? "" : text);
+            String t = text == null ? "" : text;
+            if (total > 0) {
+                int pct = Math.max(0, Math.min(100, (int) (done * 100L / total)));
+                t = t + " · " + pct + "%";
+            }
+            b.setContentText(t);
             b.setContentIntent(pi);
             b.setOngoing(true);
             b.setOnlyAlertOnce(true);
+            b.setVisibility(Notification.VISIBILITY_PUBLIC);
+            b.setCategory(Notification.CATEGORY_PROGRESS);
             if (total > 0) b.setProgress(total, done, false);
             else b.setProgress(0, 0, true);
+            // High-importance channel gives a silent heads-up when the screen is on. No
+            // full-screen intent: a progress notification must never wake the screen or launch
+            // the app over whatever the user is doing.
             nm.notify(NOTIF_ID, b.build());
         } catch (Exception e) {
             Logs.b("task: notify failed (" + e.getClass().getSimpleName() + ")");

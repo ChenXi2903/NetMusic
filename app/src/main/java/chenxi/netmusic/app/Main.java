@@ -3,6 +3,7 @@ package chenxi.netmusic.app;
 import android.Manifest;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.Typeface;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
@@ -12,7 +13,6 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.widget.Toast;
 
 /** Single activity host: bottom tab bar + the three pages. */
 public class Main extends android.app.Activity {
@@ -23,14 +23,16 @@ public class Main extends android.app.Activity {
 
     private Lib lib;
     private FrameLayout content;
-    private LinearLayout bar;
+    private LiquidDock dock;
     private final ImageView[] tabIcons = new ImageView[3];
     private final TextView[] tabLabels = new TextView[3];
+    private final LinearLayout[] tabItems = new LinearLayout[3];
 
     private PlayPage playPage;
     private ListPage listPage;
     private SetPage setPage;
     private int tab = TAB_PLAY;
+    private int themeGen;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -46,20 +48,35 @@ public class Main extends android.app.Activity {
             }
         };
         buildShell();
-        showTab(TAB_PLAY);
-        lib.scanAsync(new Lib.ScanListener() {
-            @Override
-            public void onScanTick() {
-                primeIfIdle();
-                refreshAll();
-            }
+        int startTab = TAB_PLAY;
+        Intent startIntent = getIntent();
+        if (startIntent != null) {
+            int want = startIntent.getIntExtra("tab", -1);
+            if (want == TAB_PLAY || want == TAB_LIST || want == TAB_SET) startTab = want;
+        }
+        themeGen = Theme.generation;
+        Nav.push(this, Nav.KIND_MAIN, startTab);
+        applyTab(startTab);
+        if (lib.scannedAt() == 0) {
+            lib.scanAsync(new Lib.ScanListener() {
+                @Override
+                public void onScanTick() {
+                    primeIfIdle();
+                    refreshAll();
+                }
 
-            @Override
-            public void onScanDone() {
-                primeIfIdle();
-                refreshAll();
-            }
-        });
+                @Override
+                public void onScanDone() {
+                    primeIfIdle();
+                    refreshAll();
+                }
+            });
+        } else {
+            // A player instance opened on top of another page reuses the already scanned library
+            // instead of walking the whole storage tree again on every song tap.
+            primeIfIdle();
+            refreshAll();
+        }
         askNotifications();
     }
 
@@ -78,21 +95,22 @@ public class Main extends android.app.Activity {
 
     private void buildShell() {
         FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(Ui.BG);
+        root.setBackground(Ui.backdrop(this));
 
         content = new FrameLayout(this);
         FrameLayout.LayoutParams cp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
-        cp.bottomMargin = Ui.dp(72);
+        cp.bottomMargin = Ui.dp(100);
         root.addView(content, cp);
 
-        bar = new LinearLayout(this);
-        bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setGravity(Gravity.CENTER);
-        bar.setBackgroundColor(0xFF101216);
-        FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(72), Gravity.BOTTOM);
-        root.addView(bar, bp);
+        int dockH = Ui.dp(72);
+        dock = new LiquidDock(this);
+        FrameLayout.LayoutParams dp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dockH, Gravity.BOTTOM);
+        dp.leftMargin = Ui.dp(14);
+        dp.rightMargin = Ui.dp(14);
+        dp.bottomMargin = Ui.dp(12);
+        root.addView(dock, dp);
 
         String[] names = { "播放", "歌单", "设置" };
         int[] icons = { R.drawable.ic_music, R.drawable.ic_list, R.drawable.ic_settings };
@@ -101,10 +119,12 @@ public class Main extends android.app.Activity {
             LinearLayout item = new LinearLayout(this);
             item.setOrientation(LinearLayout.VERTICAL);
             item.setGravity(Gravity.CENTER);
+            item.setClickable(true);
+            item.setContentDescription(names[i]);
             LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(0,
                     ViewGroup.LayoutParams.MATCH_PARENT, 1f);
-            ImageView ic = Ui.icon(this, icons[i], Ui.ICON_MD, Ui.DIM);
-            TextView tv = Ui.text(this, names[i], 12, Ui.DIM);
+            ImageView ic = Ui.icon(this, icons[i], 25, Ui.DIM);
+            TextView tv = Ui.text(this, names[i], 11.5f, Ui.DIM);
             tv.setGravity(Gravity.CENTER);
             tv.setPadding(0, Ui.dp(4), 0, 0);
             item.addView(ic);
@@ -115,15 +135,31 @@ public class Main extends android.app.Activity {
                     showTab(idx);
                 }
             });
+            Ui.pressable(item, 0.92f);
             tabIcons[i] = ic;
             tabLabels[i] = tv;
-            bar.addView(item, ip);
+            tabItems[i] = item;
+            dock.addView(item, ip);
         }
 
         setContentView(root);
     }
 
+    /** User-driven tab switch: push the new tab as a navigation layer before showing it. */
     void showTab(int which) {
+        if (which != TAB_PLAY && which != TAB_LIST && which != TAB_SET) return;
+        if (which == tab) return;
+        Nav.push(this, Nav.KIND_MAIN, which);
+        applyTab(which);
+    }
+
+    /** Called by Nav when back returns to an earlier tab state of this same Activity. */
+    void restoreTabFromHistory(int which) {
+        if (which != TAB_PLAY && which != TAB_LIST && which != TAB_SET) return;
+        applyTab(which);
+    }
+
+    private void applyTab(int which) {
         tab = which;
         content.removeAllViews();
         if (which == TAB_PLAY) {
@@ -143,10 +179,29 @@ public class Main extends android.app.Activity {
             setPage.refresh();
         }
         for (int i = 0; i < 3; i++) {
-            int color = i == which ? Ui.ACCENT : Ui.DIM;
+            boolean on = i == which;
+            int color = on ? Ui.ON_ACCENT : Ui.DIM;
             tabIcons[i].setColorFilter(color);
             tabLabels[i].setTextColor(color);
+            tabLabels[i].setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
         }
+        if (dock != null) dock.setActive(which, true);
+    }
+
+    /** Rebuilds the shell and current page in place after the theme changes. */
+    void applyThemeLive() {
+        String keepDetail = (tab == TAB_SET && setPage != null) ? setPage.detailId() : null;
+        int keepTab = tab;
+        playPage = null;
+        listPage = null;
+        setPage = null;
+        buildShell();
+        applyTab(keepTab);
+        if (keepTab == TAB_SET && keepDetail != null && setPage != null) {
+            setPage.openDetail(keepDetail);
+        }
+        themeGen = Theme.generation;
+        refreshAll();
     }
 
     /** First launch: park a random song on the deck, paused, so the page is never empty-looking. */
@@ -359,7 +414,7 @@ public class Main extends android.app.Activity {
     }
 
     void toast(String s) {
-        Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
+        Ui.toast(this, s);
     }
 
     /** Detail hands control back here after a tap so the player page shows up immediately. */
@@ -374,11 +429,22 @@ public class Main extends android.app.Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (themeGen != Theme.generation) {
+            applyThemeLive();
+            return;
+        }
         refreshAll();
     }
 
     @Override
+    public void onBackPressed() {
+        if (tab == TAB_SET && setPage != null && setPage.goBack()) return;
+        Nav.back(this);
+    }
+
+    @Override
     protected void onDestroy() {
+        Nav.removeOwner(this);
         lib.removeWatcher(libWatcher);
         super.onDestroy();
     }

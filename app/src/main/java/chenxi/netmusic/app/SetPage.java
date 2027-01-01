@@ -1,8 +1,10 @@
 package chenxi.netmusic.app;
 
-import android.app.AlertDialog;
-import android.content.DialogInterface;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.view.Gravity;
 import android.view.View;
@@ -14,30 +16,358 @@ import android.widget.TextView;
 
 import java.io.File;
 
-/** Settings tab: help, custom extension, rescans and small extras. */
+/**
+ * Settings tab: a compact home of glass summary cards, each leading to a dedicated second-level
+ * page (appearance, usage, playback, permissions, data, about). Parameters are laid out directly
+ * on those pages instead of being buried in nested dialogs.
+ */
 public class SetPage extends ScrollView {
+
+    private static final String PAGE_HOME = "home";
+    private static final String PAGE_APPEARANCE = "appearance";
+    private static final String PAGE_USAGE = "usage";
+    private static final String PAGE_PLAY = "play";
+    private static final String PAGE_PERMS = "perms";
+    private static final String PAGE_DATA = "data";
+    private static final String PAGE_ABOUT = "about";
 
     private final Main host;
     private final LinearLayout box;
+    private String page = PAGE_HOME;
+    private boolean resetScroll;
+    private LinearLayout group;
+    private boolean groupHasRow;
 
     public SetPage(Main host) {
         super(host);
         this.host = host;
-        setBackgroundColor(Ui.BG);
+        setFillViewport(true);
+        setVerticalScrollBarEnabled(false);
+        setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
         box = new LinearLayout(host);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(Ui.dp(18), Ui.dp(22), Ui.dp(18), Ui.dp(30));
+        box.setPadding(Ui.dp(16), Ui.dp(18), Ui.dp(16), Ui.dp(30));
         addView(box, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
 
-    public void refresh() {
-        box.removeAllViews();
-        TextView title = Ui.bold(host, "设置", 22, Ui.TEXT);
-        box.addView(title);
-        box.addView(gap(18));
+    String detailId() {
+        return PAGE_HOME.equals(page) ? null : page;
+    }
 
-        section("使用");
+    void openDetail(String id) {
+        if (id == null) return;
+        switch (id) {
+            case PAGE_APPEARANCE:
+            case PAGE_USAGE:
+            case PAGE_PLAY:
+            case PAGE_PERMS:
+            case PAGE_DATA:
+            case PAGE_ABOUT:
+                page = id;
+                resetScroll = true;
+                refresh();
+                break;
+            default:
+                break;
+        }
+    }
+
+    /** Handles the system back button while a second-level page is open. */
+    boolean goBack() {
+        if (PAGE_HOME.equals(page)) return false;
+        page = PAGE_HOME;
+        resetScroll = true;
+        refresh();
+        return true;
+    }
+
+    public void refresh() {
+        int keep = getScrollY();
+        box.removeAllViews();
+        endGroup();
+        if (PAGE_APPEARANCE.equals(page)) buildAppearance();
+        else if (PAGE_USAGE.equals(page)) buildUsage();
+        else if (PAGE_PLAY.equals(page)) buildPlay();
+        else if (PAGE_PERMS.equals(page)) buildPerms();
+        else if (PAGE_DATA.equals(page)) buildData();
+        else if (PAGE_ABOUT.equals(page)) buildAbout();
+        else buildHome();
+        endGroup();
+        if (resetScroll) {
+            resetScroll = false;
+            scrollTo(0, 0);
+        } else {
+            post(new Runnable() {
+                @Override
+                public void run() {
+                    if (box.getHeight() > getHeight()) {
+                        scrollTo(0, Math.min(keep, box.getHeight() - getHeight()));
+                    }
+                }
+            });
+        }
+    }
+
+    // ------------------------------------------------------------------ grouped rows
+
+    /** Closes the current shared panel so the next widget starts outside it. */
+    private void endGroup() {
+        group = null;
+        groupHasRow = false;
+    }
+
+    /**
+     * Adds a row to the current shared panel, opening one when needed. Consecutive rows inside
+     * the same section therefore share a single surface with hairline separators instead of
+     * stacking individual cards.
+     */
+    private void addGrouped(View v) {
+        if (group == null) {
+            group = new LinearLayout(host);
+            group.setOrientation(LinearLayout.VERTICAL);
+            group.setBackground(Ui.panel(26));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.bottomMargin = Ui.dp(10);
+            box.addView(group, lp);
+            groupHasRow = false;
+        } else if (groupHasRow) {
+            View line = new View(host);
+            line.setBackgroundColor(Ui.hairline());
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, Ui.dp(1)));
+            lp.leftMargin = Ui.dp(16);
+            lp.rightMargin = Ui.dp(16);
+            group.addView(line, lp);
+        }
+        group.addView(v, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        groupHasRow = true;
+    }
+
+    // ------------------------------------------------------------------ home
+
+    private void buildHome() {
+        TextView title = Ui.bold(host, "设置", 26, Ui.TEXT);
+        box.addView(title);
+        TextView sub = Ui.text(host, "外观、播放与数据，分组收进每一页", 12.5f, Ui.DIM);
+        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sp.topMargin = Ui.dp(5);
+        box.addView(sub, sp);
+        box.addView(gap(16));
+
+        navCard(R.drawable.ic_cover, "外观主题",
+                Theme.accent.name + " · " + Theme.backdrop.name + " · 哑光主题", PAGE_APPEARANCE);
+        navCard(R.drawable.ic_list, "使用与导入", usageSummary(), PAGE_USAGE);
+        navCard(R.drawable.ic_music, "播放", playSummary(), PAGE_PLAY);
+        navCard(R.drawable.ic_clock, "权限与后台", permsSummary(), PAGE_PERMS);
+        navCard(R.drawable.ic_folder, "数据与诊断", dataSummary(), PAGE_DATA);
+        navCard(R.drawable.ic_heart, "关于", "NetMusic+ · " + versionText() + " · ChenXi2903", PAGE_ABOUT);
+    }
+
+    private void navCard(int iconRes, String title, String summary, final String target) {
+        LinearLayout card = new LinearLayout(host);
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        Ui.pad(card, 16, 15, 12, 15);
+        Ui.pressable(card, 0.98f);
+
+        ImageView icon = Ui.icon(host, iconRes, 22, Ui.ACCENT_LIGHT);
+        LinearLayout iconBox = new LinearLayout(host);
+        iconBox.setGravity(Gravity.CENTER);
+        iconBox.addView(icon);
+        card.addView(iconBox, new LinearLayout.LayoutParams(Ui.dp(34), Ui.dp(34)));
+
+        LinearLayout mid = new LinearLayout(host);
+        mid.setOrientation(LinearLayout.VERTICAL);
+        mid.setPadding(Ui.dp(13), 0, Ui.dp(8), 0);
+        mid.addView(Ui.bold(host, title, 16.5f, Ui.TEXT));
+        TextView s = Ui.text(host, summary, 12.5f, Ui.DIM);
+        s.setMaxLines(2);
+        s.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        s.setPadding(0, Ui.dp(4), 0, 0);
+        mid.addView(s);
+        card.addView(mid, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView arrow = Ui.bold(host, "›", 22, Ui.ACCENT_LIGHT);
+        arrow.setPadding(Ui.dp(4), 0, Ui.dp(4), 0);
+        card.addView(arrow);
+
+        card.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                page = target;
+                resetScroll = true;
+                refresh();
+            }
+        });
+        addGrouped(card);
+    }
+
+    // ------------------------------------------------------------------ detail chrome
+
+    private void detailHeader(String title) {
+        endGroup();
+        LinearLayout bar = new LinearLayout(host);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView back = Ui.tapIcon(host, R.drawable.ic_back, Ui.ICON_MD, Ui.TEXT);
+        back.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                goBack();
+            }
+        });
+        bar.addView(back);
+        TextView t = Ui.bold(host, title, 22, Ui.TEXT);
+        t.setPadding(Ui.dp(4), 0, 0, 0);
+        bar.addView(t, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        box.addView(bar);
+        box.addView(gap(10));
+    }
+
+    // ------------------------------------------------------------------ appearance
+
+    private void buildAppearance() {
+        detailHeader("外观主题");
+        box.addView(sectionNote("强调色会贯穿按钮、滑杆、选中态与图标高亮；切换后立即生效，并记住你的选择。"));
+        box.addView(gap(8));
+
+        previewCard();
+
+        section("强调色");
+        final Theme.Accent[] accents = Theme.ACCENTS;
+        for (int rowStart = 0; rowStart < accents.length; rowStart += 3) {
+            LinearLayout row = new LinearLayout(host);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            for (int i = rowStart; i < Math.min(rowStart + 3, accents.length); i++) {
+                final Theme.Accent a = accents[i];
+                final boolean on = a.key.equals(Theme.accent.key);
+                LinearLayout item = new LinearLayout(host);
+                item.setOrientation(LinearLayout.HORIZONTAL);
+                item.setGravity(Gravity.CENTER_VERTICAL);
+                item.setBackground(Ui.chipBg(on, 16));
+                Ui.pad(item, 10, 11, 8, 11);
+                Ui.pressable(item, 0.95f);
+                View dot = new View(host);
+                GradientDrawable oval = new GradientDrawable();
+                oval.setShape(GradientDrawable.OVAL);
+                oval.setColor(a.main);
+                oval.setStroke(Ui.dp(1.5f), on ? 0xFFFFFFFF : Ui.alpha(0xFFFFFFFF, 110));
+                dot.setBackground(oval);
+                item.addView(dot, new LinearLayout.LayoutParams(Ui.dp(16), Ui.dp(16)));
+                TextView label = Ui.bold(host, a.name, 12.5f, on ? Ui.ON_ACCENT : Ui.TEXT);
+                label.setPadding(Ui.dp(7), 0, 0, 0);
+                label.setSingleLine(true);
+                item.addView(label);
+                item.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        if (Theme.accent == a) return;
+                        Theme.setAccent(host, a.key);
+                        host.applyThemeLive();
+                    }
+                });
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                lp.leftMargin = i == rowStart ? 0 : Ui.dp(8);
+                row.addView(item, lp);
+            }
+            row.setPadding(Ui.dp(10), Ui.dp(10), Ui.dp(10), Ui.dp(10));
+            addGrouped(row);
+        }
+
+        section("背景底色");
+        for (final Theme.Backdrop b : Theme.BACKDROPS) {
+            final boolean on = b.key.equals(Theme.backdrop.key);
+            LinearLayout card = new LinearLayout(host);
+            card.setOrientation(LinearLayout.HORIZONTAL);
+            card.setGravity(Gravity.CENTER_VERTICAL);
+            Ui.pad(card, 16, 13, 16, 13);
+            Ui.pressable(card, 0.98f);
+
+            View swatch = new View(host);
+            GradientDrawable oval = new GradientDrawable();
+            oval.setShape(GradientDrawable.RECTANGLE);
+            oval.setCornerRadius(Ui.dp(9));
+            oval.setColors(new int[] { b.top, b.bottom });
+            oval.setStroke(Ui.dp(1.2f), on ? 0xFFFFFFFF : Ui.alpha(0xFFFFFFFF, 80));
+            swatch.setBackground(oval);
+            card.addView(swatch, new LinearLayout.LayoutParams(Ui.dp(32), Ui.dp(32)));
+
+            LinearLayout mid = new LinearLayout(host);
+            mid.setOrientation(LinearLayout.VERTICAL);
+            mid.setPadding(Ui.dp(12), 0, Ui.dp(8), 0);
+            mid.addView(Ui.bold(host, b.name, 15, on ? Ui.ACCENT_LIGHT : Ui.TEXT));
+            TextView note = Ui.text(host, b.note, 12, Ui.DIM);
+            note.setPadding(0, Ui.dp(3), 0, 0);
+            mid.addView(note);
+            card.addView(mid, new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            if (on) card.addView(Ui.icon(host, R.drawable.ic_check, 20, Ui.ACCENT_LIGHT));
+
+            card.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    if (Theme.backdrop == b) return;
+                    Theme.setBackdrop(host, b.key);
+                    host.applyThemeLive();
+                }
+            });
+            addGrouped(card);
+        }
+    }
+
+    private void previewCard() {
+        endGroup();
+        LinearLayout card = new LinearLayout(host);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(Ui.glass(23));
+        Ui.pad(card, 16, 15, 16, 16);
+        card.addView(Ui.text(host, "实时预览", 12, Ui.DIM));
+        TextView headline = Ui.bold(host, "哑光主题 · " + Theme.accent.name, 19, Ui.TEXT);
+        headline.setPadding(0, Ui.dp(6), 0, Ui.dp(10));
+        card.addView(headline);
+
+        LinearLayout row = new LinearLayout(host);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        TextView primary = Ui.pill(host, "播放全部", true);
+        row.addView(primary);
+        TextView ghost = Ui.pill(host, "随机播放", false);
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        glp.leftMargin = Ui.dp(8);
+        row.addView(ghost, glp);
+        card.addView(row);
+
+        LinearLayout track = new LinearLayout(host);
+        track.setOrientation(LinearLayout.HORIZONTAL);
+        track.setBackground(Ui.glassSoft(3));
+        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(6));
+        tp.topMargin = Ui.dp(14);
+        View fill = new View(host);
+        fill.setBackground(Ui.glassAccent(3));
+        track.addView(fill, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.64f));
+        View rest = new View(host);
+        track.addView(rest, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.36f));
+        card.addView(track, tp);
+
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cp.bottomMargin = Ui.dp(6);
+        box.addView(card, cp);
+    }
+
+    // ------------------------------------------------------------------ usage
+
+    private void buildUsage() {
+        detailHeader("使用与导入");
         row("操作说明", "完整功能说明，可搜索", new Runnable() {
             @Override
             public void run() {
@@ -56,8 +386,42 @@ public class SetPage extends ScrollView {
                 host.rescan(null);
             }
         });
+    }
 
-        section("播放");
+    // ------------------------------------------------------------------ playback
+
+    private void buildPlay() {
+        detailHeader("播放");
+        final String[] modeLabels = { "单曲循环", "列表循环", "随机播放" };
+        optionGroup("播放模式", "随机模式一轮内不重复；上一曲/下一曲按私有历史行走", modeLabels,
+                Pl.get().mode(), new Sheets.OnIndex() {
+                    @Override
+                    public void on(int index) {
+                        Pl.get().setMode(index);
+                        refresh();
+                    }
+                });
+        final String[] focusLabels = { "独占", "不干预" };
+        optionGroup("音频焦点", "独占时来电或被其他应用抢占会暂停，且不自动续播", focusLabels,
+                Pl.get().focusEnabled() ? 0 : 1, new Sheets.OnIndex() {
+                    @Override
+                    public void on(int index) {
+                        Pl.get().setFocusEnabled(index == 0);
+                        host.toast(index == 0
+                                ? "已改为：独占音频，被打断就暂停"
+                                : "已改为：不干预，与其他声音同放");
+                        refresh();
+                    }
+                });
+        final String[] routeLabels = { "只在会外放时暂停", "从不暂停" };
+        optionGroup("拔出耳机 / 断开蓝牙", "收到输出断开广播后，先确认声音是否落到扬声器", routeLabels,
+                Pl.get().routeMode() == Pl.ROUTE_NEVER ? 1 : 0, new Sheets.OnIndex() {
+                    @Override
+                    public void on(int index) {
+                        Pl.get().setRouteMode(index == 1 ? Pl.ROUTE_NEVER : Pl.ROUTE_SPEAKER);
+                        refresh();
+                    }
+                });
         row("定时关闭", sleepText(), new Runnable() {
             @Override
             public void run() {
@@ -65,32 +429,12 @@ public class SetPage extends ScrollView {
                 host.toast("播放页右上角可设置定时关闭");
             }
         });
-        row("播放模式", modeText(), new Runnable() {
-            @Override
-            public void run() {
-                int m = (Pl.get().mode() + 1) % 3;
-                Pl.get().setMode(m);
-                refresh();
-            }
-        });
-        row("音频焦点", focusText(), new Runnable() {
-            @Override
-            public void run() {
-                Pl.get().setFocusEnabled(!Pl.get().focusEnabled());
-                host.toast(Pl.get().focusEnabled()
-                        ? "已改为：独占音频，被打断就暂停"
-                        : "已改为：不干预，与其他声音同放");
-                refresh();
-            }
-        });
-        row("拔出耳机 / 断开蓝牙", routeText(), new Runnable() {
-            @Override
-            public void run() {
-                chooseRouteMode();
-            }
-        });
+    }
 
-        section("权限与后台");
+    // ------------------------------------------------------------------ permissions
+
+    private void buildPerms() {
+        detailHeader("权限与后台");
         row("通知权限", Perms.notificationsText(host), new Runnable() {
             @Override
             public void run() {
@@ -119,19 +463,12 @@ public class SetPage extends ScrollView {
                 Perms.askIgnoreBattery(host);
             }
         });
+    }
 
-        section("诊断");
-        row("日志", "当前：" + Logs.levelName() + " · 基础写 basic.log，所有再加明细", new Runnable() {
-            @Override
-            public void run() {
-                chooseLogLevel();
-            }
-        });
-        logRow("基础日志", Logs.basicFile());
-        logRow("所有日志", Logs.verboseFile());
-        logRow("崩溃记录", Logs.crashFile());
+    // ------------------------------------------------------------------ data
 
-        section("数据");
+    private void buildData() {
+        detailHeader("数据与诊断");
         row("存储位置", storageText(), new Runnable() {
             @Override
             public void run() {
@@ -159,7 +496,45 @@ public class SetPage extends ScrollView {
             }
         });
 
-        section("关于");
+        section("日志");
+        final String[] levels = { "关闭", "基础", "所有" };
+        optionGroup("日志级别", "基础写 basic.log，所有再加明细日志", levels, Logs.level(),
+                new Sheets.OnIndex() {
+                    @Override
+                    public void on(int index) {
+                        Logs.setLevel(index);
+                        Logs.b("log level -> " + Logs.levelName());
+                        refresh();
+                    }
+                });
+        logRow("基础日志", Logs.basicFile());
+        logRow("所有日志", Logs.verboseFile());
+        logRow("崩溃记录", Logs.crashFile());
+    }
+
+    // ------------------------------------------------------------------ about
+
+    private void buildAbout() {
+        detailHeader("关于");
+        LinearLayout brand = new LinearLayout(host);
+        brand.setOrientation(LinearLayout.VERTICAL);
+        brand.setBackground(Ui.panel(26));
+        Ui.pad(brand, 18, 18, 18, 18);
+        TextView app = Ui.bold(host, "NetMusic+", 24, Ui.TEXT);
+        brand.addView(app);
+        TextView tagline = Ui.text(host, "本地音乐播放器 · 维护者 ChenXi2903", 13, Ui.ACCENT_LIGHT);
+        tagline.setPadding(0, Ui.dp(6), 0, 0);
+        brand.addView(tagline);
+        TextView note = Ui.text(host, "哑光自绘界面 · 零第三方依赖 · 无 Gradle / 无网络构建",
+                12.5f, Ui.DIM);
+        note.setPadding(0, Ui.dp(8), 0, 0);
+        note.setLineSpacing(Ui.dp(2), 1f);
+        brand.addView(note);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.bottomMargin = Ui.dp(12);
+        box.addView(brand, blp);
+
         row("版本", versionText(), null);
         row("检查更新", "看看有没有新版本", new Runnable() {
             @Override
@@ -168,29 +543,111 @@ public class SetPage extends ScrollView {
             }
         });
         link("项目地址", Update.PROJECT_URL, Update.PROJECT_URL);
-        // The cap only limits user playlists; the two built-ins ("已导入歌曲", "红心歌单") are not
-        // counted, so showing the raw total against 150 read as "you already have 2 used up".
+
         int custom = 0;
         for (Playlist p : Lib.get(host).playlists()) {
             if (!p.isSystem()) custom++;
         }
         row("歌单上限", custom + " / " + Paths.MAX_PLAYLISTS + " 个自定义歌单", null);
-        row("设计说明", "全部界面自绘，无第三方库", null);
+        row("设计说明", "界面全部自绘，无第三方库", null);
     }
 
-    /** Clickable link row: the value is shown in accent colour and opens the system browser. */
+    // ------------------------------------------------------------------ widgets
+
+    private TextView sectionNote(String text) {
+        endGroup();
+        TextView t = Ui.text(host, text, 12.5f, Ui.DIM);
+        t.setLineSpacing(Ui.dp(2), 1f);
+        return t;
+    }
+
+    private void section(String name) {
+        endGroup();
+        TextView t = Ui.bold(host, name, 13, Ui.ACCENT_LIGHT);
+        t.setPadding(Ui.dp(4), Ui.dp(16), 0, Ui.dp(8));
+        box.addView(t);
+    }
+
+    private void row(String name, String value, final Runnable action) {
+        LinearLayout r = new LinearLayout(host);
+        r.setOrientation(LinearLayout.HORIZONTAL);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        Ui.pad(r, 16, 13, 14, 13);
+
+        LinearLayout left = new LinearLayout(host);
+        left.setOrientation(LinearLayout.VERTICAL);
+        left.addView(Ui.bold(host, name, 15, Ui.TEXT));
+        if (value != null && value.length() > 0) {
+            TextView v = Ui.text(host, value, 12.5f, Ui.DIM);
+            v.setPadding(0, Ui.dp(4), 0, 0);
+            left.addView(v);
+        }
+        r.addView(left, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        if (action != null) {
+            r.addView(Ui.bold(host, "›", 20, Ui.DIM));
+            r.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    action.run();
+                }
+            });
+            Ui.pressable(r, 0.98f);
+        }
+        addGrouped(r);
+    }
+
+    private void optionGroup(String title, String desc, String[] labels, int selected,
+                             final Sheets.OnIndex cb) {
+        LinearLayout card = new LinearLayout(host);
+        card.setOrientation(LinearLayout.VERTICAL);
+        Ui.pad(card, 16, 14, 16, 14);
+
+        card.addView(Ui.bold(host, title, 15, Ui.TEXT));
+        if (desc != null && desc.length() > 0) {
+            TextView d = Ui.text(host, desc, 12, Ui.DIM);
+            d.setPadding(0, Ui.dp(4), 0, 0);
+            card.addView(d);
+        }
+        LinearLayout row = new LinearLayout(host);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.topMargin = Ui.dp(11);
+        for (int i = 0; i < labels.length; i++) {
+            final int idx = i;
+            boolean on = i == selected;
+            TextView chip = Ui.bold(host, labels[i], 13, on ? Ui.ON_ACCENT : Ui.TEXT);
+            chip.setGravity(Gravity.CENTER);
+            Ui.pad(chip, 4, 10, 4, 10);
+            chip.setBackground(Ui.chipBg(on, 13));
+            chip.setSingleLine(true);
+            Ui.pressable(chip, 0.95f);
+            chip.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    if (idx == selected) return;
+                    cb.on(idx);
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            lp.leftMargin = i == 0 ? 0 : Ui.dp(7);
+            row.addView(chip, lp);
+        }
+        card.addView(row, rlp);
+        addGrouped(card);
+    }
+
     private void link(String name, String value, final String url) {
         LinearLayout r = new LinearLayout(host);
         r.setOrientation(LinearLayout.VERTICAL);
-        r.setBackground(Ui.round(Ui.CARD, 14));
-        r.setPadding(Ui.dp(14), Ui.dp(13), Ui.dp(14), Ui.dp(13));
-        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rp.bottomMargin = Ui.dp(8);
+        Ui.pad(r, 16, 13, 14, 13);
 
-        r.addView(Ui.text(host, name, 15, Ui.TEXT));
-        TextView v = Ui.text(host, value, 12, Ui.ACCENT);
-        v.setPadding(0, Ui.dp(3), 0, 0);
+        r.addView(Ui.bold(host, name, 15, Ui.TEXT));
+        TextView v = Ui.text(host, value, 12.5f, Ui.ACCENT_LIGHT);
+        v.setPadding(0, Ui.dp(4), 0, 0);
         r.addView(v);
         r.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -198,7 +655,21 @@ public class SetPage extends ScrollView {
                 openUrl(url);
             }
         });
-        box.addView(r, rp);
+        r.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override
+            public boolean onLongClick(View view) {
+                try {
+                    ClipboardManager cm = (ClipboardManager) host.getSystemService(Context.CLIPBOARD_SERVICE);
+                    if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("项目地址", url));
+                    host.toast("项目地址已复制");
+                } catch (Throwable t) {
+                    host.toast("复制失败");
+                }
+                return true;
+            }
+        });
+        Ui.pressable(r, 0.98f);
+        addGrouped(r);
     }
 
     private void openUrl(String url) {
@@ -229,9 +700,9 @@ public class SetPage extends ScrollView {
                 if (latest == null) {
                     host.toast("检查失败，请确认网络可用");
                 } else if (newer) {
-                    host.toast("当前不是最新版Σ( ° △ °|||)︴，最新版为 Version " + latest);
+                    host.toast("当前不是最新版，最新版为 Version " + latest);
                 } else {
-                    host.toast("已是最新版(｡>∀<｡)");
+                    host.toast("已是最新版");
                 }
             }
         });
@@ -327,8 +798,6 @@ public class SetPage extends ScrollView {
                             return;
                         }
                         host.toast("已导入 " + count + " 个文件");
-                        // The zip carried meta.json and order.json; keep them and let the rescan
-                        // validate entries by size + mtime instead of throwing the cache away.
                         host.rescan(new Runnable() {
                             @Override
                             public void run() {
@@ -343,45 +812,6 @@ public class SetPage extends ScrollView {
 
     int importRequestCode() {
         return REQ_IMPORT_ZIP;
-    }
-
-    private void section(String name) {
-        TextView t = Ui.text(host, name, 12, Ui.DIM);
-        t.setPadding(0, Ui.dp(14), 0, Ui.dp(6));
-        box.addView(t);
-    }
-
-    private void row(String name, String value, final Runnable action) {
-        LinearLayout r = new LinearLayout(host);
-        r.setOrientation(LinearLayout.HORIZONTAL);
-        r.setGravity(Gravity.CENTER_VERTICAL);
-        r.setBackground(Ui.round(Ui.CARD, 14));
-        r.setPadding(Ui.dp(14), Ui.dp(13), Ui.dp(14), Ui.dp(13));
-        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rp.bottomMargin = Ui.dp(8);
-
-        LinearLayout left = new LinearLayout(host);
-        left.setOrientation(LinearLayout.VERTICAL);
-        left.addView(Ui.text(host, name, 15, Ui.TEXT));
-        if (value != null && value.length() > 0) {
-            TextView v = Ui.text(host, value, 12, Ui.DIM);
-            v.setPadding(0, Ui.dp(3), 0, 0);
-            left.addView(v);
-        }
-        r.addView(left, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        if (action != null) {
-            r.addView(Ui.icon(host, R.drawable.ic_more, Ui.ICON_XS, Ui.DIM));
-            r.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    action.run();
-                }
-            });
-        }
-        box.addView(r, rp);
     }
 
     private TextView gap(int dp) {
@@ -422,41 +852,17 @@ public class SetPage extends ScrollView {
                 });
     }
 
-    private void chooseLogLevel() {
-        final String[] items = { "关闭", "基础", "所有" };
-        new AlertDialog.Builder(host)
-                .setTitle("日志级别")
-                .setSingleChoiceItems(items, Logs.level(), new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface d, int which) {
-                        Logs.setLevel(which);
-                        Logs.b("log level -> " + Logs.levelName());
-                        d.dismiss();
-                        refresh();
-                    }
-                })
-                .show();
-    }
-
-    /**
-     * Log row with its own menu: tapping the row exports, the three dots also offer delete.
-     * Logs grow without any cap, so a delete path has to exist next to the export path.
-     */
     private void logRow(String name, final File f) {
         LinearLayout r = new LinearLayout(host);
         r.setOrientation(LinearLayout.HORIZONTAL);
         r.setGravity(Gravity.CENTER_VERTICAL);
-        r.setBackground(Ui.round(Ui.CARD, 14));
-        r.setPadding(Ui.dp(14), Ui.dp(13), Ui.dp(14), Ui.dp(13));
-        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rp.bottomMargin = Ui.dp(8);
+        Ui.pad(r, 16, 13, 8, 13);
 
         LinearLayout left = new LinearLayout(host);
         left.setOrientation(LinearLayout.VERTICAL);
-        left.addView(Ui.text(host, name, 15, Ui.TEXT));
-        TextView v = Ui.text(host, fileInfo(f), 12, Ui.DIM);
-        v.setPadding(0, Ui.dp(3), 0, 0);
+        left.addView(Ui.bold(host, name, 15, Ui.TEXT));
+        TextView v = Ui.text(host, fileInfo(f), 12.5f, Ui.DIM);
+        v.setPadding(0, Ui.dp(4), 0, 0);
         left.addView(v);
         r.addView(left, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -485,10 +891,9 @@ public class SetPage extends ScrollView {
                 });
             }
         });
-        box.addView(r, rp);
+        addGrouped(r);
     }
 
-    /** Two-step delete: the dialog names the file so it is obvious what disappears. */
     private void confirmDeleteLog(final File f) {
         String size = (f != null && f.isFile()) ? ((f.length() + 1023) / 1024) + " KB" : "空";
         Sheets.confirm(host, "删除日志",
@@ -503,7 +908,6 @@ public class SetPage extends ScrollView {
                 });
     }
 
-    /** Removes the log and its rotated copy; returns true when at least one file was removed. */
     private boolean deleteLog(File f) {
         if (f == null) return false;
         boolean ok = false;
@@ -538,7 +942,6 @@ public class SetPage extends ScrollView {
         }
     }
 
-    /** Where the library currently lives, shown on the storage row. */
     private String storageText() {
         String where = Storage.currentLocation();
         if (Paths.isExternalStorage()) return where + " · 点击更改";
@@ -550,32 +953,6 @@ public class SetPage extends ScrollView {
         if (m == Pl.MODE_SINGLE) return "单曲循环";
         if (m == Pl.MODE_SHUFFLE) return "随机播放";
         return "列表循环";
-    }
-
-    private void chooseRouteMode() {
-        final String[] items = { "只在会外放时暂停", "从不暂停" };
-        int current = Pl.get().routeMode() == Pl.ROUTE_NEVER ? 1 : 0;
-        new AlertDialog.Builder(host)
-                .setTitle("拔出耳机 / 断开蓝牙")
-                .setSingleChoiceItems(items, current, new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface d, int which) {
-                        Pl.get().setRouteMode(which == 1 ? Pl.ROUTE_NEVER : Pl.ROUTE_SPEAKER);
-                        d.dismiss();
-                        refresh();
-                    }
-                })
-                .show();
-    }
-
-    private String routeText() {
-        return Pl.get().routeMode() == Pl.ROUTE_NEVER ? "从不暂停" : "只在会外放时暂停";
-    }
-
-    private String focusText() {
-        return Pl.get().focusEnabled()
-                ? "独占：来电或被其他 App 占用时暂停"
-                : "不干预：与其他声音同时播放";
     }
 
     private String sleepText() {
@@ -590,5 +967,25 @@ public class SetPage extends ScrollView {
         long min = (System.currentTimeMillis() - ts) / 60000L;
         if (min <= 0) return "刚刚";
         return min + " 分钟前";
+    }
+
+    private String usageSummary() {
+        return "操作说明 · 自定义扩展名 · 媒体库扫描";
+    }
+
+    private String playSummary() {
+        return modeText() + " · " + (Pl.get().focusEnabled() ? "独占焦点" : "不干预焦点")
+                + " · " + (Pl.get().routeMode() == Pl.ROUTE_NEVER ? "拔出从不暂停" : "拔出扬声器暂停");
+    }
+
+    private String permsSummary() {
+        return (Perms.hasNotifications(host) ? "通知已开" : "通知未开")
+                + " · " + (Perms.hasMedia(host) ? "媒体已授权" : "媒体未授权")
+                + " · " + (Perms.hasAllFiles() ? "全文件已授权" : "全文件未授权")
+                + " · " + (Perms.ignoringBattery(host) ? "电池已放行" : "电池未放行");
+    }
+
+    private String dataSummary() {
+        return Storage.currentLocation() + " · 日志" + Logs.levelName();
     }
 }

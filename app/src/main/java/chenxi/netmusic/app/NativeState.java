@@ -58,11 +58,15 @@ final class NativeState {
     /** Archives the finished cycle and returns the first track of the new one. */
     static native int startRound(long handle, int current);
 
-    static native int prev(long handle);
+    /** Previous track from the history; pushes the track left onto the forward stack. */
+    static native int prev(long handle, boolean inCycle);
+
+    /** Next forward track (the track we came back from); -1 when the forward stack is empty. */
+    static native int forward(long handle, boolean inCycle);
 
     static native void mark(long handle, int i, boolean inCycle);
 
-    static native void setIndex(long handle, int i);
+    static native void setIndex(long handle, int i, boolean inCycle);
 
     static native void forget(long handle, long key);
 

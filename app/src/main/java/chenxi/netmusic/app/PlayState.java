@@ -4,7 +4,7 @@ import java.util.List;
 import java.util.Random;
 
 /**
- * Front door to the play-state container: shuffle-without-repeats and the previous-track button.
+ * Front door to the play-state container: shuffle-without-repeats and the previous/next history.
  *
  * <p>The real work lives in {@code libnmstate.so} (source: {@code native-state/nmstate.c}); this
  * class maps songs to stable keys, keeps the queue mirror the UI reads, and degrades to the Java
@@ -130,33 +130,65 @@ final class PlayState {
         return fallback().pickShuffle(songs, currentIndex, rnd);
     }
 
-    int pickPrevious(List<Song> songs) {
+    int pickPrevious(List<Song> songs, boolean inCycle) {
         int n = songs == null ? 0 : songs.size();
         if (n == 0) return -1;
         if (usingNative()) {
             try {
-                int prev = NativeState.prev(nm);
-                if (prev >= 0 && prev < n) return prev;
+                int prev = NativeState.prev(nm, inCycle);
+                if (prev >= 0 && prev < n) {
+                    this.index = prev;
+                    NativeState.save(nm);
+                    return prev;
+                }
+                return -1;
             } catch (Throwable t) {
                 degrade(t);
             }
         }
-        return fallback().pickPrevious(songs);
+        int prev = fallback().pickPrevious(songs, inCycle);
+        if (prev >= 0) this.index = prev;
+        return prev;
     }
 
-    void markLoaded(List<Song> songs, int i) {
+    /**
+     * Follows the forward stack filled by {@link #pickPrevious}. Returns -1 when there is no
+     * track ahead, so the caller can fall back to a fresh shuffle pick.
+     */
+    int pickForward(List<Song> songs, boolean inCycle) {
+        int n = songs == null ? 0 : songs.size();
+        if (n == 0) return -1;
+        if (usingNative()) {
+            try {
+                int next = NativeState.forward(nm, inCycle);
+                if (next >= 0 && next < n) {
+                    this.index = next;
+                    NativeState.save(nm);
+                    return next;
+                }
+                return -1;
+            } catch (Throwable t) {
+                degrade(t);
+            }
+        }
+        int next = fallback().pickForward(songs, inCycle);
+        if (next >= 0) this.index = next;
+        return next;
+    }
+
+    void markLoaded(List<Song> songs, int i, boolean inCycle) {
         if (i < 0 || songs == null || i >= songs.size()) return;
         this.songsRef = songs;
         this.index = i;
         if (usingNative()) {
             try {
-                NativeState.setIndex(nm, i);
+                NativeState.setIndex(nm, i, inCycle);
                 return;
             } catch (Throwable t) {
                 degrade(t);
             }
         }
-        fallback().markLoaded(songs, i);
+        fallback().markLoaded(songs, i, inCycle);
     }
 
     void noteStarted(List<Song> songs, int i, int mode) {

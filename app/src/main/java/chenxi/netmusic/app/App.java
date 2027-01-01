@@ -16,6 +16,7 @@ public class App extends Application {
         super.onCreate();
         inst = this;
         Paths.init(this);
+        Theme.load(this);
         Paths.ensureLayout();
         Logs.init(this);
         installCrashHandler();

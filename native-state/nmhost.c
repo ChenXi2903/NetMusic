@@ -92,13 +92,109 @@ static void test_prev_is_fifo(const char *dir) {
     CHECK(count == 6, "prev setup consumed %d", count);
 
     /* Walk back: prev() must return the previously played song, not index-1. */
-    int last = core_prev(s);
+    int last = core_prev(s, 1);
     CHECK(last == path_seen[count - 2], "prev returns %d, expected %d", last, path_seen[count - 2]);
-    core_mark(s, last, 0);
-    last = core_prev(s);
+    last = core_prev(s, 1);
     CHECK(last == path_seen[count - 3], "second prev returns %d, expected %d", last,
           path_seen[count - 3]);
+    /* Going forward follows the same history: it must return to the tracks we just left. */
+    int fwd = core_forward(s, 1);
+    CHECK(fwd == path_seen[count - 2], "forward returns %d, expected %d", fwd,
+          path_seen[count - 2]);
+    fwd = core_forward(s, 1);
+    CHECK(fwd == path_seen[count - 1], "second forward returns %d, expected %d", fwd,
+          path_seen[count - 1]);
+    CHECK(core_forward(s, 1) == -1, "forward exhausted reports -1");
+    CHECK(s->index == path_seen[count - 1], "index follows forward, got %d", s->index);
     core_close(s);
+}
+
+static void test_forward_branch_and_persist(const char *dir) {
+    char path[1024];
+    snprintf(path, sizeof path, "%s/fwd.bin", dir);
+    unlink(path);
+    nmstate *s = core_create(path);
+    core_bind(s, "list-fwd", keys_of(5, 700), 5, -1);
+    /* Simulate two fresh starts: A then B. */
+    core_mark(s, 0, 1);
+    core_mark(s, 1, 1);
+    int back = core_prev(s, 1);
+    CHECK(back == 0, "prev before forward: %d", back);
+    CHECK(s->index == 0, "index moved back: %d", s->index);
+    save(s);
+    core_close(s);
+
+    /* The forward stack survives a reload, so next() returns to B after a restart. */
+    nmstate *re = core_create(path);
+    CHECK(re->index == 0, "reloaded index=%d", re->index);
+    int fwd = core_forward(re, 1);
+    CHECK(fwd == 1, "reloaded forward returns %d, expected 1", fwd);
+    CHECK(core_forward(re, 1) == -1, "forward stack consumed");
+
+    /* Going back again then starting a fresh track drops the old forward branch. */
+    CHECK(core_prev(re, 1) == 0, "prev after forward");
+    core_mark(re, 3, 1);
+    CHECK(core_forward(re, 1) == -1, "fresh start must clear the forward branch");
+    CHECK(core_prev(re, 1) == 0, "prev after fresh start returns the track left behind");
+    core_close(re);
+
+    /* With no usable history prev falls back to the previous slot and still fills forward. */
+    char path2[1024];
+    snprintf(path2, sizeof path2, "%s/fwd-fallback.bin", dir);
+    unlink(path2);
+    nmstate *fb = core_create(path2);
+    core_bind(fb, "list-fb", keys_of(4, 800), 4, -1);
+    core_mark(fb, 0, 1);
+    CHECK(core_prev(fb, 1) == 3, "fallback prev wraps to last slot");
+    CHECK(core_forward(fb, 1) == 0, "forward returns after fallback prev");
+    core_close(fb);
+}
+
+
+static void test_prime_is_recorded(const char *dir) {
+    char path[1024];
+    snprintf(path, sizeof path, "%s/prime.bin", dir);
+    unlink(path);
+    nmstate *s = core_create(path);
+    core_bind(s, "prime", keys_of(10, 900), 10, -1);
+    /* The home page parked a random track paused: it must join history and the shuffle cycle. */
+    core_set_index(s, 7, 1);
+    CHECK(s->hist_len == 1 && s->history[0] == s->keys[7], "primed track recorded in history");
+    CHECK(core_played_count(s) == 1 && set_has(s, s->keys[7]),
+          "primed track counts as played in a shuffle cycle, count=%d", core_played_count(s));
+    save(s);
+    core_close(s);
+
+    s = core_create(path);
+    CHECK(s->index == 7, "reloaded primed index=%d", s->index);
+    CHECK(s->hist_len == 1 && s->history[0] == s->keys[7], "primed history survives reload");
+    CHECK(core_played_count(s) == 1, "primed played marker survives reload");
+
+    int nxt = core_next(s, 7);
+    CHECK(nxt >= 0 && nxt != 7, "next after prime differs: %d", nxt);
+    core_mark(s, nxt, 1);
+    int back = core_prev(s, 1);
+    CHECK(back == 7, "prev after next returns primed track, got %d", back);
+    /* Refresh-style setIndex must not wipe the forward branch after prev(). */
+    core_set_index(s, 7, 1);
+    int fwd = core_forward(s, 1);
+    CHECK(fwd == nxt, "forward after refresh returns %d expected %d", fwd, nxt);
+
+    /* A non-shuffle prime records history without polluting the shuffle cycle. */
+    char path2[1024];
+    snprintf(path2, sizeof path2, "%s/prime-list.bin", dir);
+    unlink(path2);
+    nmstate *l = core_create(path2);
+    core_bind(l, "prime-list", keys_of(5, 950), 5, -1);
+    core_set_index(l, 3, 0);
+    CHECK(l->hist_len == 1 && l->history[0] == l->keys[3], "list primed history recorded");
+    CHECK(core_played_count(l) == 0, "list primed must not mark played, got %d",
+          core_played_count(l));
+    /* A list-mode next then prev also walks the recorded history. */
+    core_mark(l, 4, 0);
+    CHECK(core_prev(l, 0) == 3, "list prev after next returns primed track");
+    CHECK(core_forward(l, 0) == 4, "list forward returns track left");
+    core_close(l);
 }
 
 static void test_persistence(const char *dir) {
@@ -163,6 +259,8 @@ static void test_reindex_keeps_played(const char *dir) {
         core_mark(s, idx, 1);
     }
     CHECK(core_played_count(s) == 3, "three played before rescan, got %d", core_played_count(s));
+    int survive = 0;
+    for (int i = 0; i < 3; i++) if (500 + seen[i] != 505) survive++;
 
     /* Rescan: song 505 removed, remaining songs reordered. Played songs survive. */
     uint64_t *fresh = (uint64_t *) malloc(5 * 8);
@@ -171,7 +269,8 @@ static void test_reindex_keeps_played(const char *dir) {
     core_reindex(s, fresh, 5, -1);
     CHECK(s->n == 5, "rescan n=%u", s->n);
     CHECK(s->keys[0] == 504 && s->keys[4] == 502, "rescan order applied");
-    CHECK(core_played_count(s) == 3, "played survives rescan, got %d", core_played_count(s));
+    CHECK(core_played_count(s) == survive, "played survives rescan, got %d expected %d",
+          core_played_count(s), survive);
 
     int next = core_next(s, -1);
     CHECK(next >= 0, "next after rescan: %d", next);
@@ -215,6 +314,8 @@ int main(int argc, char **argv) {
     const char *dir = argc > 1 ? argv[1] : "/tmp";
     test_fresh_cycle(dir);
     test_prev_is_fifo(dir);
+    test_forward_branch_and_persist(dir);
+    test_prime_is_recorded(dir);
     test_persistence(dir);
     test_corrupt_file_rejected(dir);
     test_reindex_keeps_played(dir);

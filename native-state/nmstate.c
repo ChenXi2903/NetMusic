@@ -4,7 +4,7 @@
  * Container layout (private binary format, rewritten atomically through a temp file + rename):
  *
  *   u32  magic      0x4E4D5332 "NMS2"
- *   u16  version    2
+ *   u16  version    3
  *   u16  scopeLen   byte length of the playlist key (UTF-8)
  *   ...  scope
  *   u32  n          queue entries, 0 = untracked queue
@@ -13,8 +13,10 @@
  *   u32  round      shuffle cycle number
  *   u32  playedLen  keys already played in this cycle
  *   u64[playedLen]
- *   u32  histLen    previous-track history, oldest first, MAX_HIST entries
+ *   u32  histLen    navigation history, oldest first; the tail is the current track
  *   u64[histLen]
+ *   u32  fwdLen     forward stack (nearest next track last), filled when prev() goes back
+ *   u64[fwdLen]
  *   u8   pastLen    archived cycles (0..MAX_PAST), each:
  *                    u32 roundNo, u32 count, u64[count]
  *   u32  END        0xFFFFFFFF, the separator that marks a complete, trustworthy file
@@ -25,6 +27,10 @@
  * comparisons. Round sections carry their own round number and the file ends with END_MARK, so a
  * truncated write or a leftover archive from an older round is rejected instead of being read as
  * live data.
+ *
+ * Navigation is browser-style: prev() moves the track we leave into the forward stack; next()
+ * consumes that stack before shuffling a fresh track. A fresh start clears the forward stack, so
+ * branching never replays stale tracks.
  */
 #ifdef NMSTATE_HOST_TEST
 #include <stdio.h>
@@ -45,10 +51,11 @@
 
 
 #define MAGIC 0x4E4D5332u
-#define VERSION 2
+#define VERSION 3
 #define END_MARK 0xFFFFFFFFu
 #define MAX_N 8192u
 #define MAX_HIST 100u
+#define MAX_FWD 100u
 #define MAX_PAST 2u
 #define PAST_MAX_N 1024u   /* archive full cycles only for small queues */
 #define MAX_FILE (1u << 22)
@@ -59,8 +66,10 @@ typedef struct {
     uint64_t *keys;
     int32_t index;
     uint32_t round;
-    uint64_t *history;   /* oldest first */
+    uint64_t *history;   /* oldest first, current track at the tail */
     uint32_t hist_len;
+    uint64_t *fwd;       /* forward stack, nearest next track at the tail */
+    uint32_t fwd_len;
     uint32_t *past_round;
     uint32_t *past_count;
     uint64_t **past_keys;
@@ -181,6 +190,7 @@ static void free_fields(nmstate *s) {
     free(s->scope);
     free(s->keys);
     free(s->history);
+    free(s->fwd);
     free(s->set);
     for (uint32_t i = 0; i < s->past_len; i++) free(s->past_keys[i]);
     free(s->past_keys);
@@ -189,6 +199,7 @@ static void free_fields(nmstate *s) {
     s->scope = NULL;
     s->keys = NULL;
     s->history = NULL;
+    s->fwd = NULL;
     s->set = NULL;
     s->set_cap = 0;
     s->past_keys = NULL;
@@ -199,6 +210,7 @@ static void free_fields(nmstate *s) {
     s->index = -1;
     s->round = 1;
     s->hist_len = 0;
+    s->fwd_len = 0;
     s->played_count = 0;
 }
 
@@ -233,8 +245,8 @@ static int save(nmstate *s) {
     if (!s->path[0] || s->n == 0) return 0;
     size_t scope_len = s->scope ? strlen(s->scope) : 0;
     size_t total = 4 + 2 + 2 + scope_len + 4 + (size_t) s->n * 8 + 4 + 4 + 4
-                   + (size_t) s->played_count * 8 + 4 + (size_t) s->hist_len * 8 + 1
-                   + 4 + 1;
+                   + (size_t) s->played_count * 8 + 4 + (size_t) s->hist_len * 8
+                   + 4 + (size_t) s->fwd_len * 8 + 1 + 4 + 1;
     for (uint32_t i = 0; i < s->past_len; i++) total += 8 + (size_t) s->past_count[i] * 8;
     if (total > MAX_FILE) {
         LOGI("state too big to persist (%u entries)", s->n);
@@ -258,6 +270,8 @@ static int save(nmstate *s) {
     }
     put_u32(&p, s->hist_len);
     for (uint32_t i = 0; i < s->hist_len; i++) put_u64(&p, s->history[i]);
+    put_u32(&p, s->fwd_len);
+    for (uint32_t i = 0; i < s->fwd_len; i++) put_u64(&p, s->fwd[i]);
     *p++ = (uint8_t) s->past_len;
     for (uint32_t i = 0; i < s->past_len; i++) {
         put_u32(&p, s->past_round[i]);
@@ -311,10 +325,10 @@ static int load(nmstate *s) {
     }
     const uint8_t *p = buf;
     const uint8_t *end = buf + len;
-    uint32_t magic, n, index_u, round, played_len, hist_len, end_mark;
+    uint32_t magic, n, index_u, round, played_len, hist_len, fwd_len, end_mark;
     uint16_t ver, scope_len;
     char *scope = NULL;
-    uint64_t *keys = NULL, *history = NULL, *played_keys = NULL;
+    uint64_t *keys = NULL, *history = NULL, *fwd = NULL, *played_keys = NULL;
     uint32_t *past_round = NULL, *past_count = NULL;
     uint64_t **past_keys = NULL;
     uint32_t past_len = 0;
@@ -344,6 +358,11 @@ static int load(nmstate *s) {
     history = (uint64_t *) malloc((size_t) MAX_HIST * 8);
     if (!history) goto bad;
     for (uint32_t i = 0; i < hist_len; i++) get_u64(&p, end, &history[i]);
+    if (!get_u32(&p, end, &fwd_len) || fwd_len > MAX_FWD) goto bad;
+    if (p + (size_t) fwd_len * 8 > end) goto bad;
+    fwd = (uint64_t *) malloc((size_t) MAX_FWD * 8);
+    if (!fwd) goto bad;
+    for (uint32_t i = 0; i < fwd_len; i++) get_u64(&p, end, &fwd[i]);
     if (p >= end) goto bad;
     past_len = *p++;
     if (past_len > MAX_PAST) goto bad;
@@ -374,6 +393,8 @@ static int load(nmstate *s) {
     s->round = round ? round : 1;
     s->history = history;
     s->hist_len = hist_len;
+    s->fwd = fwd;
+    s->fwd_len = fwd_len;
     s->past_round = past_round;
     s->past_count = past_count;
     s->past_keys = past_keys;
@@ -387,6 +408,7 @@ bad:
     free(scope);
     free(keys);
     free(history);
+    free(fwd);
     if (past_keys) {
         for (uint32_t i = 0; i < past_len; i++) free(past_keys[i]);
         free(past_keys);
@@ -432,6 +454,16 @@ static void push_hist(nmstate *s, uint64_t k) {
     s->history[s->hist_len++] = k;
 }
 
+static void push_fwd(nmstate *s, uint64_t k) {
+    if (!s->fwd || k == 0) return;
+    if (s->fwd_len && s->fwd[s->fwd_len - 1] == k) return;
+    if (s->fwd_len == MAX_FWD) {
+        memmove(s->fwd, s->fwd + 1, (MAX_FWD - 1) * 8);
+        s->fwd_len--;
+    }
+    s->fwd[s->fwd_len++] = k;
+}
+
 static void archive_round(nmstate *s) {
     if (s->n > PAST_MAX_N) return; /* big queues keep only the live cycle */
     uint32_t count = s->played_count;
@@ -474,6 +506,13 @@ static nmstate *core_create(const char *path) {
     s->round = 1;
     s->rng = ((uint32_t) time(NULL) ^ ((uint32_t) getpid() << 16)) | 1u;
     s->history = (uint64_t *) calloc(MAX_HIST, 8);
+    s->fwd = (uint64_t *) calloc(MAX_FWD, 8);
+    if (!s->history || !s->fwd) {
+        free(s->history);
+        free(s->fwd);
+        free(s);
+        return NULL;
+    }
     load(s);
     return s;
 }
@@ -493,6 +532,7 @@ static void core_bind(nmstate *s, const char *scope, uint64_t *keys, uint32_t n,
         set_clear(s);
         s->round = 1;
         s->hist_len = 0;
+        s->fwd_len = 0;
     }
     free(s->keys);
     s->keys = keys;
@@ -566,27 +606,116 @@ static int core_start_round(nmstate *s, int current) {
     return pick;
 }
 
-static int core_prev(nmstate *s) {
+/**
+ * Previous track: walk the history backwards (skipping missing/duplicate entries) and push the
+ * track we leave onto the forward stack. With no usable history the queue slot before the
+ * current one is used, still pushing the old track so next() can return to it.
+ */
+static int core_prev(nmstate *s, int in_cycle) {
     if (!s || s->n == 0) return -1;
-    while (s->hist_len > 0) {
-        uint64_t k = s->history[--s->hist_len];
-        int idx = find_key(s, k);
-        if (idx >= 0 && idx != s->index) return idx;
+    if (s->n == 1) {
+        s->index = 0;
+        return 0;
     }
-    if (s->index <= 0) return s->n > 1 ? (int) (s->n - 1) : 0;
-    return (int) (s->index - 1);
+    int cur_idx = s->index;
+    int cur_valid = cur_idx >= 0 && (uint32_t) cur_idx < s->n;
+    uint64_t cur_key = cur_valid ? s->keys[cur_idx] : 0;
+    if (s->hist_len > 0 && (!cur_key || s->history[s->hist_len - 1] == cur_key)) {
+        if (!cur_key) cur_key = s->history[s->hist_len - 1];
+        s->hist_len--;
+        if (!cur_valid) cur_valid = 1;
+    }
+    int target = -1;
+    uint64_t target_key = 0;
+    while (s->hist_len > 0) {
+        uint64_t k = s->history[s->hist_len - 1];
+        int idx = find_key(s, k);
+        if (idx < 0 || (cur_valid && idx == cur_idx) || (cur_key && k == cur_key)) {
+            s->hist_len--;
+            continue;
+        }
+        s->hist_len--;
+        target = idx;
+        target_key = k;
+        break;
+    }
+    if (target >= 0) {
+        s->history[s->hist_len++] = target_key;
+        if (cur_key) push_fwd(s, cur_key);
+        if (in_cycle) set_add(s, target_key);
+        s->index = target;
+        return target;
+    }
+    int base = cur_valid ? cur_idx : (int) (s->n - 1);
+    int fb = base <= 0 ? (int) (s->n - 1) : base - 1;
+    if (fb < 0) fb = 0;
+    if (cur_valid && fb == cur_idx) return -1;
+    uint64_t fb_key = s->keys[fb];
+    if (cur_key) push_fwd(s, cur_key);
+    if (in_cycle) set_add(s, fb_key);
+    if (s->hist_len == 0 || s->history[s->hist_len - 1] != fb_key) push_hist(s, fb_key);
+    s->index = fb;
+    return fb;
+}
+
+/**
+ * Forward track: consume the stack filled by prev(). Returns -1 when there is nothing ahead,
+ * in which case the caller should shuffle a fresh track. A freshly shuffled track clears the
+ * forward stack in core_mark(), so stale branches are never replayed.
+ */
+static int core_forward(nmstate *s, int in_cycle) {
+    if (!s || s->n == 0) return -1;
+    int cur_idx = s->index;
+    int cur_valid = cur_idx >= 0 && (uint32_t) cur_idx < s->n;
+    uint64_t cur_key = cur_valid ? s->keys[cur_idx] : 0;
+    while (s->fwd_len > 0) {
+        uint64_t k = s->fwd[--s->fwd_len];
+        int idx = find_key(s, k);
+        if (idx < 0 || (cur_valid && idx == cur_idx) || (cur_key && k == cur_key)) continue;
+        if (cur_key && (s->hist_len == 0 || s->history[s->hist_len - 1] != cur_key)) {
+            push_hist(s, cur_key);
+        }
+        if (s->hist_len == 0 || s->history[s->hist_len - 1] != k) push_hist(s, k);
+        if (in_cycle) set_add(s, k);
+        s->index = idx;
+        return idx;
+    }
+    return -1;
 }
 
 static void core_mark(nmstate *s, int i, int in_cycle) {
     if (!s || i < 0 || (uint32_t) i >= s->n) return;
-    if (in_cycle && set_add(s, s->keys[i]) != 0) LOGI("played set overflow");
-    push_hist(s, s->keys[i]);
+    uint64_t k = s->keys[i];
+    if (in_cycle && set_add(s, k) != 0) LOGI("played set overflow");
+    /* The history tail is the current track. A fresh start appends the new one and drops the
+     * forward branch; restarting the same track keeps the forward stack intact. */
+    if (s->hist_len == 0 || s->history[s->hist_len - 1] != k) {
+        push_hist(s, k);
+        s->fwd_len = 0;
+    }
     s->index = i;
 }
 
-static void core_set_index(nmstate *s, int i) {
+/**
+ * Records the currently displayed track without treating it as a brand-new play through the
+ * shuffle path. Used for the paused first track on launch and for queue refreshes:
+ *   - it joins the navigation history (tail = current) the first time, so prev() after next()
+ *     returns to the track the home screen opened with;
+ *   - a history extension invalidates the forward branch;
+ *   - while shuffle is active it is added to the played set so the cycle cannot repeat it.
+ * Subsequent refreshes find the tail already equal and only bump index/save, preserving forward.
+ */
+static void core_set_index(nmstate *s, int i, int in_cycle) {
     if (!s || i < -1 || (uint32_t) i >= s->n) return;
     s->index = i;
+    if (i >= 0) {
+        uint64_t k = s->keys[i];
+        if (s->hist_len == 0 || s->history[s->hist_len - 1] != k) {
+            push_hist(s, k);
+            s->fwd_len = 0;
+        }
+        if (in_cycle && set_add(s, k) != 0) LOGI("played set overflow");
+    }
     save(s);
 }
 
@@ -598,6 +727,11 @@ static void core_forget(nmstate *s, uint64_t key) {
         if (s->history[i] != key) s->history[w++] = s->history[i];
     }
     s->hist_len = w;
+    w = 0;
+    for (uint32_t i = 0; i < s->fwd_len; i++) {
+        if (s->fwd[i] != key) s->fwd[w++] = s->fwd[i];
+    }
+    s->fwd_len = w;
 }
 
 static int core_index(const nmstate *s) { return s ? s->index : -1; }
@@ -685,10 +819,19 @@ Java_chenxi_netmusic_app_NativeState_startRound(JNIEnv *env, jclass cls, jlong h
 }
 
 JNIEXPORT jint JNICALL
-Java_chenxi_netmusic_app_NativeState_prev(JNIEnv *env, jclass cls, jlong h) {
+Java_chenxi_netmusic_app_NativeState_prev(JNIEnv *env, jclass cls, jlong h,
+                                           jboolean in_cycle) {
     (void) env;
     (void) cls;
-    return core_prev(handle(h));
+    return core_prev(handle(h), in_cycle ? 1 : 0);
+}
+
+JNIEXPORT jint JNICALL
+Java_chenxi_netmusic_app_NativeState_forward(JNIEnv *env, jclass cls, jlong h,
+                                              jboolean in_cycle) {
+    (void) env;
+    (void) cls;
+    return core_forward(handle(h), in_cycle ? 1 : 0);
 }
 
 JNIEXPORT jlongArray JNICALL
@@ -725,10 +868,11 @@ Java_chenxi_netmusic_app_NativeState_mark(JNIEnv *env, jclass cls, jlong h, jint
 }
 
 JNIEXPORT void JNICALL
-Java_chenxi_netmusic_app_NativeState_setIndex(JNIEnv *env, jclass cls, jlong h, jint i) {
+Java_chenxi_netmusic_app_NativeState_setIndex(JNIEnv *env, jclass cls, jlong h, jint i,
+                                               jboolean in_cycle) {
     (void) env;
     (void) cls;
-    core_set_index(handle(h), i);
+    core_set_index(handle(h), i, in_cycle ? 1 : 0);
 }
 
 JNIEXPORT void JNICALL

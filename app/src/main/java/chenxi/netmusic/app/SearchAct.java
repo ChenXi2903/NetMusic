@@ -24,24 +24,29 @@ public class SearchAct extends Activity {
     private EditText input;
     private ListView list;
     private final List<Hit> hits = new ArrayList<>();
+    private int themeGen;
+    private String lastQuery = "";
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        themeGen = Theme.generation;
+        Nav.push(this, Nav.KIND_SEARCH, -1);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Ui.BG);
-        root.setPadding(Ui.dp(16), Ui.dp(18), Ui.dp(16), 0);
+        root.setBackground(Ui.backdrop(this));
+        root.setPadding(Ui.dp(14), Ui.dp(14), Ui.dp(14), 0);
 
         LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
+        top.setPadding(0, Ui.dp(2), 0, Ui.dp(2));
 
         ImageView back = Ui.tapIcon(this, R.drawable.ic_back, Ui.ICON_MD, Ui.TEXT);
         back.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                finish();
+                Nav.back(SearchAct.this);
             }
         });
         top.addView(back);
@@ -52,27 +57,36 @@ public class SearchAct extends Activity {
         input.setTextColor(Ui.TEXT);
         input.setTextSize(14);
         input.setSingleLine(true);
-        input.setBackground(Ui.round(Ui.CARD, 18));
+        input.setBackground(Ui.glassInput(18));
+        input.setHighlightColor(Ui.alpha(Ui.ACCENT, 90));
         input.setPadding(Ui.dp(14), 0, Ui.dp(14), 0);
-        LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(0, Ui.dp(40), 1f);
-        ip.leftMargin = Ui.dp(10);
+        LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(0, Ui.dp(42), 1f);
+        ip.leftMargin = Ui.dp(4);
         top.addView(input, ip);
 
-        TextView go = Ui.text(this, "搜索", 14, Ui.ACCENT);
-        go.setPadding(Ui.dp(12), 0, Ui.dp(4), 0);
+        TextView go = Ui.pill(this, "搜索", true);
+        go.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(42));
+        gp.leftMargin = Ui.dp(8);
         go.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 search(input.getText().toString());
             }
         });
-        top.addView(go);
-        root.addView(top);
+        top.addView(go, gp);
+        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        root.addView(top, tp);
 
         list = new ListView(this);
-        list.setDivider(null);
-        list.setDividerHeight(0);
-        list.setPadding(0, Ui.dp(12), 0, Ui.dp(20));
+        list.setDivider(new android.graphics.drawable.ColorDrawable(Ui.hairline()));
+        list.setDividerHeight(Math.max(1, Ui.dp(1)));
+        list.setBackground(Ui.panel(24));
+        list.setPadding(Ui.dp(6), Ui.dp(6), Ui.dp(6), Ui.dp(6));
+        list.setClipToPadding(true);
+        list.setVerticalScrollBarEnabled(false);
         list.setOnItemClickListener(new AdapterView.OnItemClickListener() {
             @Override
             public void onItemClick(AdapterView<?> p, View v, int pos, long id) {
@@ -81,13 +95,27 @@ public class SearchAct extends Activity {
                 i.putExtra("key", h.playlist.key);
                 i.putExtra("rel", h.song.rel);
                 startActivity(i);
-                finish();
             }
         });
-        root.addView(list, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        LinearLayout.LayoutParams listLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        listLp.topMargin = Ui.dp(12);
+        root.addView(list, listLp);
 
         setContentView(root);
+        if (b != null) {
+            lastQuery = b.getString("query", "");
+            if (lastQuery.length() > 0) {
+                input.setText(lastQuery);
+                search(lastQuery);
+            }
+        }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        if (out != null) out.putString("query", input == null ? "" : input.getText().toString());
     }
 
     private int searchToken;
@@ -181,17 +209,14 @@ public class SearchAct extends Activity {
             LinearLayout row = new LinearLayout(SearchAct.this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setBackground(Ui.round(Ui.CARD, 14));
-            row.setPadding(Ui.dp(10), Ui.dp(9), Ui.dp(10), Ui.dp(9));
+            row.setPadding(Ui.dp(8), Ui.dp(10), Ui.dp(8), Ui.dp(10));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.topMargin = Ui.dp(4);
-            lp.bottomMargin = Ui.dp(4);
             row.setLayoutParams(lp);
 
             ImageView cover = new ImageView(SearchAct.this);
             cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            cover.setBackground(Ui.round(Ui.CARD2, 10));
+            cover.setBackground(Ui.glassSoft(14));
             Art.loadInto(cover, h.song.file, 160, R.drawable.ic_music);
             LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(Ui.dp(44), Ui.dp(44));
             cp.rightMargin = Ui.dp(11);
@@ -199,7 +224,7 @@ public class SearchAct extends Activity {
 
             LinearLayout mid = new LinearLayout(SearchAct.this);
             mid.setOrientation(LinearLayout.VERTICAL);
-            TextView name = Ui.text(SearchAct.this, h.song.displayTitle(), 15, Ui.TEXT);
+            TextView name = Ui.bold(SearchAct.this, h.song.displayTitle(), 15.5f, Ui.TEXT);
             name.setSingleLine(true);
             name.setEllipsize(android.text.TextUtils.TruncateAt.END);
             TextView sub = Ui.text(SearchAct.this,
@@ -214,5 +239,25 @@ public class SearchAct extends Activity {
             row.addView(dur);
             return row;
         }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (themeGen != Theme.generation) {
+            themeGen = Theme.generation;
+            recreate();
+        }
+    }
+
+    @Override
+    public void onBackPressed() {
+        Nav.back(this);
+    }
+
+    @Override
+    protected void onDestroy() {
+        Nav.removeOwner(this);
+        super.onDestroy();
     }
 }

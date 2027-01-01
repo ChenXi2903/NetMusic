@@ -34,6 +34,7 @@ public class DirPick extends Activity {
     public static final String EXTRA_PATH = "path";
 
     private final List<File> dirs = new ArrayList<>();
+    private int themeGen;
     private File cur;
     private ListView list;
     private TextView pathView;
@@ -43,6 +44,7 @@ public class DirPick extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        themeGen = Theme.generation;
         if (!Perms.hasAllFiles()) {
             // Defensive: the caller checks this too, but a stale state must not show a browser
             // that cannot read a single entry.
@@ -53,13 +55,13 @@ public class DirPick extends Activity {
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Ui.BG);
+        root.setBackground(Ui.backdrop(this));
 
         LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.VERTICAL);
-        top.setPadding(Ui.dp(18), Ui.dp(16), Ui.dp(18), Ui.dp(8));
+        top.setPadding(Ui.dp(18), Ui.dp(16), Ui.dp(18), Ui.dp(10));
 
-        TextView title = Ui.bold(this, "选择文件夹", 20, Ui.TEXT);
+        TextView title = Ui.bold(this, "选择文件夹", 22, Ui.TEXT);
         top.addView(title);
         pathView = Ui.text(this, "", 12, Ui.DIM);
         pathView.setPadding(0, Ui.dp(6), 0, 0);
@@ -67,9 +69,12 @@ public class DirPick extends Activity {
         root.addView(top);
 
         list = new ListView(this);
-        list.setDivider(null);
-        list.setDividerHeight(0);
-        list.setPadding(Ui.dp(12), 0, Ui.dp(12), 0);
+        list.setDivider(new android.graphics.drawable.ColorDrawable(Ui.hairline()));
+        list.setDividerHeight(Math.max(1, Ui.dp(1)));
+        list.setBackground(Ui.panel(24));
+        list.setPadding(Ui.dp(6), Ui.dp(6), Ui.dp(6), Ui.dp(6));
+        list.setClipToPadding(true);
+        list.setVerticalScrollBarEnabled(false);
         adapter = new BaseAdapter() {
             @Override
             public int getCount() {
@@ -91,11 +96,9 @@ public class DirPick extends Activity {
                 LinearLayout row = new LinearLayout(DirPick.this);
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setBackground(Ui.round(Ui.CARD, 12));
-                row.setPadding(Ui.dp(14), Ui.dp(14), Ui.dp(14), Ui.dp(14));
+                row.setPadding(Ui.dp(10), Ui.dp(12), Ui.dp(10), Ui.dp(12));
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                lp.bottomMargin = Ui.dp(8);
                 row.setLayoutParams(lp);
 
                 if (position == 0) {
@@ -105,7 +108,7 @@ public class DirPick extends Activity {
                     row.addView(up);
                 } else {
                     File d = dirs.get(position - 1);
-                    row.addView(Ui.tapIcon(DirPick.this, R.drawable.ic_folder, Ui.ICON_SM, Ui.ACCENT));
+                    row.addView(Ui.tapIcon(DirPick.this, R.drawable.ic_folder, Ui.ICON_SM, Ui.ACCENT_LIGHT));
                     TextView name = Ui.text(DirPick.this, d.getName(), 16, Ui.TEXT);
                     name.setPadding(Ui.dp(12), 0, 0, 0);
                     name.setSingleLine(true);
@@ -126,8 +129,13 @@ public class DirPick extends Activity {
                 enter(dirs.get(position - 1));
             }
         });
-        root.addView(list, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        LinearLayout.LayoutParams listLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        listLp.leftMargin = Ui.dp(12);
+        listLp.rightMargin = Ui.dp(12);
+        listLp.topMargin = Ui.dp(6);
+        listLp.bottomMargin = Ui.dp(6);
+        root.addView(list, listLp);
 
         emptyView = Ui.text(this, "这个目录下没有子文件夹", 13, Ui.DIM);
         emptyView.setGravity(Gravity.CENTER);
@@ -139,9 +147,8 @@ public class DirPick extends Activity {
         bottom.setOrientation(LinearLayout.HORIZONTAL);
         bottom.setPadding(Ui.dp(12), Ui.dp(8), Ui.dp(12), Ui.dp(14));
 
-        TextView cancel = Ui.text(this, "取消", 16, Ui.DIM);
+        TextView cancel = Ui.pill(this, "取消", false);
         cancel.setGravity(Gravity.CENTER);
-        cancel.setBackground(Ui.round(Ui.CARD2, 14));
         cancel.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -150,12 +157,10 @@ public class DirPick extends Activity {
             }
         });
         bottom.addView(cancel, new LinearLayout.LayoutParams(0,
-                Ui.dp(50), 1f));
+                Ui.dp(48), 1f));
 
-        TextView pick = Ui.text(this, "用这个文件夹", 16, Ui.TEXT);
-        pick.setTypeface(Typeface.DEFAULT_BOLD);
+        TextView pick = Ui.pill(this, "用这个文件夹", true);
         pick.setGravity(Gravity.CENTER);
-        pick.setBackground(Ui.round(Ui.ACCENT, 14));
         pick.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -165,7 +170,7 @@ public class DirPick extends Activity {
                 finish();
             }
         });
-        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(0, Ui.dp(50), 1.6f);
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(0, Ui.dp(48), 1.6f);
         plp.leftMargin = Ui.dp(10);
         bottom.addView(pick, plp);
 
@@ -209,5 +214,14 @@ public class DirPick extends Activity {
         emptyView.setVisibility(dirs.isEmpty() ? View.VISIBLE : View.GONE);
         adapter.notifyDataSetChanged();
         list.setSelection(0);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (themeGen != Theme.generation) {
+            themeGen = Theme.generation;
+            recreate();
+        }
     }
 }

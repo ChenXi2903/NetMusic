@@ -39,14 +39,19 @@ public class HelpAct extends Activity {
                     + "当前歌曲会先放完再切。右上角是定时关闭，支持播放完当前歌曲、1 到 60 分钟和自定义。\n"
                     + "歌名右边的红心表示是否在红心歌单里，点一下切换，长按可以把这首歌加进别的歌单。\n"
                     + "下面依次是进度条、已播放时长、剩余时长；再下面一行是播放模式、上一曲、播放暂停、"
-                    + "下一曲和歌曲列表。",
+                    + "下一曲和歌曲列表。\n"
+                    + "随机播放时，按上一曲回到上一首后，再按下一曲会先回到刚刚离开的那一首，"
+                    + "继续按下一曲才重新随机。",
             "四、歌单页与歌曲列表",
             "歌单列表每行有封面、名称、歌曲数与总时长，右侧三个点可以重命名、调整顺序、删除。"
                     + "长按任意歌单行可以拖动调整歌单顺序。点封面会先询问是否更换封面，确认后只支持 jpg / png，会居中裁成 1:1。\n"
                     + "进入歌单后顶部是歌单名，右边是管理和添加。歌曲默认按文件名排序，也可以长按拖动或在歌曲菜单里"
                     + "调整顺序；点歌曲封面同样会先询问是否更换。子目录里的歌会作为歌曲簇排在列表最下方，与散歌之间用空白分隔。\n"
                     + "歌曲右侧三个点：重命名、改作者、排序、添加到下一曲、移入其他歌单、删除。"
-                    + "「已导入歌曲」里的歌不能在列表里删，只能移入其他歌单。",
+                    + "「已导入歌曲」里的歌不能在列表里删，只能移入其他歌单。\n"
+                    + "从歌单点歌进入播放页后，按返回键或边缘侧滑会先回到刚才的歌单，再返回按打开顺序逐层回退，"
+                    + "最多保留 6 层界面状态。在最底层再按返回会先弹出确认，确认后只回到桌面，"
+                    + "播放仍在后台继续；需要彻底结束应用时，请在系统后台中将其移除。",
             "五、搜索",
             "歌单页左上角的放大镜打开独立搜索界面，输入歌名或文件名后点击搜索，结果会显示所属歌单，"
                     + "点歌单直接跳到这首歌所在的位置。",
@@ -71,24 +76,29 @@ public class HelpAct extends Activity {
 
     private EditText input;
     private TextView body;
+    private int themeGen;
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        Nav.push(this, Nav.KIND_HELP, -1);
+        themeGen = Theme.generation;
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Ui.BG);
-        root.setPadding(Ui.dp(18), Ui.dp(18), Ui.dp(18), 0);
+        root.setBackground(Ui.backdrop(this));
+        root.setPadding(Ui.dp(14), Ui.dp(14), Ui.dp(14), 0);
 
         LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
+        top.setBackground(Ui.glassSoft(24));
+        top.setPadding(Ui.dp(4), Ui.dp(4), Ui.dp(4), Ui.dp(4));
 
         ImageView back = Ui.tapIcon(this, R.drawable.ic_back, Ui.ICON_MD, Ui.TEXT);
         back.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                finish();
+                Nav.back(HelpAct.this);
             }
         });
         top.addView(back, new LinearLayout.LayoutParams(Ui.dp(34), Ui.dp(34)));
@@ -99,24 +109,30 @@ public class HelpAct extends Activity {
         input.setTextColor(Ui.TEXT);
         input.setTextSize(14);
         input.setSingleLine(true);
-        input.setBackground(Ui.round(Ui.CARD, 18));
+        input.setBackground(Ui.glassInput(18));
+        input.setHighlightColor(Ui.alpha(Ui.ACCENT, 90));
         input.setPadding(Ui.dp(14), 0, Ui.dp(14), 0);
         LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(0,
-                Ui.dp(40), 1f);
-        ip.leftMargin = Ui.dp(8);
+                Ui.dp(42), 1f);
+        ip.leftMargin = Ui.dp(4);
         top.addView(input, ip);
         root.addView(top);
 
         ScrollView sc = new ScrollView(this);
+        sc.setVerticalScrollBarEnabled(false);
         body = new TextView(this);
-        body.setTextSize(14);
+        body.setTextSize(14.5f);
         body.setTextColor(Ui.TEXT);
-        body.setLineSpacing(Ui.dp(5), 1f);
-        body.setPadding(0, Ui.dp(16), 0, Ui.dp(40));
-        sc.addView(body, new ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        body.setLineSpacing(Ui.dp(6), 1f);
+        body.setBackground(Ui.glass(24));
+        Ui.pad(body, 18, 18, 18, 24);
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bp.topMargin = Ui.dp(12);
+        sc.addView(body, bp);
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        sp.topMargin = Ui.dp(4);
         root.addView(sc, sp);
 
         input.addTextChangedListener(new TextWatcher() {
@@ -133,7 +149,23 @@ public class HelpAct extends Activity {
         });
 
         setContentView(root);
-        render("");
+        if (b != null) {
+            String q = b.getString("query", "");
+            if (q != null && q.length() > 0) {
+                input.setText(q);
+                render(q);
+            } else {
+                render("");
+            }
+        } else {
+            render("");
+        }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        if (out != null) out.putString("query", input == null ? "" : input.getText().toString());
     }
 
     private void render(String q) {
@@ -150,7 +182,7 @@ public class HelpAct extends Activity {
             while (true) {
                 int i = lower.indexOf(needle, from);
                 if (i < 0) break;
-                span.setSpan(new BackgroundColorSpan(0x66FF2E55), i, i + needle.length(),
+                span.setSpan(new BackgroundColorSpan(Ui.alpha(Ui.ACCENT, 120)), i, i + needle.length(),
                         Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
                 span.setSpan(new ForegroundColorSpan(Color.WHITE), i, i + needle.length(),
                         Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
@@ -158,5 +190,25 @@ public class HelpAct extends Activity {
             }
         }
         body.setText(span);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (themeGen != Theme.generation) {
+            themeGen = Theme.generation;
+            recreate();
+        }
+    }
+
+    @Override
+    public void onBackPressed() {
+        Nav.back(this);
+    }
+
+    @Override
+    protected void onDestroy() {
+        Nav.removeOwner(this);
+        super.onDestroy();
     }
 }

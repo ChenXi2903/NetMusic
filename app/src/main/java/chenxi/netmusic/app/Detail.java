@@ -31,6 +31,7 @@ public class Detail extends Activity {
 
     private Playlist playlist;
     private Lib lib;
+    private int themeGen;
     private ListView list;
     private TextView title;
     private TextView footer;
@@ -58,6 +59,7 @@ public class Detail extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        themeGen = Theme.generation;
         lib = Lib.get(this);
         String key = getIntent().getStringExtra("key");
         pendingFocus = getIntent().getStringExtra("rel");
@@ -67,27 +69,29 @@ public class Detail extends Activity {
             finish();
             return;
         }
+        Nav.push(this, Nav.KIND_DETAIL, -1);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Ui.BG);
+        root.setBackground(Ui.backdrop(this));
 
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setPadding(Ui.dp(4), Ui.dp(4), Ui.dp(4), Ui.dp(4));
-        bar.setMinimumHeight(Ui.dp(56));
+        bar.setPadding(Ui.dp(6), Ui.dp(6), Ui.dp(6), Ui.dp(6));
+        bar.setMinimumHeight(Ui.dp(58));
 
         ImageView back = Ui.tapIcon(this, R.drawable.ic_back, Ui.ICON_MD, Ui.TEXT);
         back.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                finish();
+                Nav.back(Detail.this);
             }
         });
         bar.addView(back);
 
         title = Ui.bold(this, playlist.name, 19, Ui.TEXT);
         title.setGravity(Gravity.CENTER);
+        title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 18.5f);
         bar.addView(title, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
@@ -102,7 +106,7 @@ public class Detail extends Activity {
         });
         bar.addView(manage);
 
-        ImageView add = Ui.tapIcon(this, R.drawable.ic_plus, Ui.ICON_MD, Ui.TEXT);
+        ImageView add = Ui.tapIcon(this, R.drawable.ic_plus, Ui.ICON_MD, Ui.ACCENT_LIGHT);
         add.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -110,14 +114,20 @@ public class Detail extends Activity {
             }
         });
         bar.addView(add);
-        root.addView(bar);
+        LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        barLp.leftMargin = Ui.dp(12);
+        barLp.rightMargin = Ui.dp(12);
+        barLp.topMargin = Ui.dp(10);
+        root.addView(bar, barLp);
 
         list = new ListView(this);
-        list.setDivider(null);
-        list.setDividerHeight(0);
-        list.setBackgroundColor(Ui.BG);
-        list.setPadding(Ui.dp(10), Ui.dp(4), Ui.dp(10), Ui.dp(24));
-        list.setClipToPadding(false);
+        list.setDivider(new android.graphics.drawable.ColorDrawable(Ui.hairline()));
+        list.setDividerHeight(Math.max(1, Ui.dp(1)));
+        list.setBackground(Ui.panel(26));
+        list.setPadding(Ui.dp(8), Ui.dp(6), Ui.dp(8), Ui.dp(6));
+        list.setClipToPadding(true);
+        list.setVerticalScrollBarEnabled(false);
         list.setOnItemClickListener(new AdapterView.OnItemClickListener() {
             @Override
             public void onItemClick(AdapterView<?> p, View v, int pos, long id) {
@@ -136,18 +146,23 @@ public class Detail extends Activity {
                 openPlayer();
             }
         });
-        root.addView(list, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        LinearLayout.LayoutParams listLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        listLp.leftMargin = Ui.dp(12);
+        listLp.rightMargin = Ui.dp(12);
+        listLp.topMargin = Ui.dp(4);
+        listLp.bottomMargin = Ui.dp(4);
+        root.addView(list, listLp);
         enableDrag();
 
         footerBar = new LinearLayout(this);
         footerBar.setOrientation(LinearLayout.HORIZONTAL);
+        footerBar.setBackground(Ui.glassStrong(24));
+        footerBar.setPadding(Ui.dp(8), Ui.dp(8), Ui.dp(8), Ui.dp(8));
         footerBar.setVisibility(View.GONE);
 
-        selectAll = Ui.text(this, "全选", 16, Ui.TEXT);
+        selectAll = Ui.pill(this, "全选", false);
         selectAll.setGravity(Gravity.CENTER);
-        selectAll.setBackground(Ui.round(Ui.CARD2, 16));
-        selectAll.setPadding(0, Ui.dp(12), 0, Ui.dp(12));
         selectAll.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -157,10 +172,9 @@ public class Detail extends Activity {
         footerBar.addView(selectAll, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        footer = Ui.text(this, "删除所选", 16, 0xFFFFFFFF);
+        footer = Ui.pill(this, "删除所选", true);
         footer.setGravity(Gravity.CENTER);
-        footer.setBackground(Ui.round(Ui.ACCENT, 16));
-        footer.setPadding(0, Ui.dp(12), 0, Ui.dp(12));
+        footer.setBackground(Ui.glassDanger(18));
         footer.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -174,9 +188,9 @@ public class Detail extends Activity {
 
         LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        fp.leftMargin = Ui.dp(16);
-        fp.rightMargin = Ui.dp(16);
-        fp.bottomMargin = Ui.dp(14);
+        fp.leftMargin = Ui.dp(14);
+        fp.rightMargin = Ui.dp(14);
+        fp.bottomMargin = Ui.dp(12);
         fp.topMargin = Ui.dp(6);
         root.addView(footerBar, fp);
 
@@ -187,6 +201,11 @@ public class Detail extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (themeGen != Theme.generation) {
+            themeGen = Theme.generation;
+            recreate();
+            return;
+        }
         playlist = lib.byKey(playlist.key);
         rebuild();
     }
@@ -280,10 +299,12 @@ public class Detail extends Activity {
         rebuild();
     }
 
-    /** Tapping a row both starts playback and brings the player page to the front. */
+    /**
+     * Tapping a row both starts playback and opens the player as a new layer on top, so back
+     * returns to this playlist page (with its state intact) before unwinding further.
+     */
     private void openPlayer() {
         Intent i = new Intent(this, Main.class);
-        i.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         i.putExtra("tab", Main.TAB_PLAY);
         startActivity(i);
     }
@@ -329,7 +350,7 @@ public class Detail extends Activity {
         dragSong = s;
         dragging = true;
         dragOverlay = Ui.text(this, s.displayTitle(), 16, Ui.TEXT);
-        dragOverlay.setBackground(Ui.round(Ui.CARD2, 12));
+        dragOverlay.setBackground(Ui.glassStrong(18));
         dragOverlay.setPadding(Ui.dp(16), Ui.dp(12), Ui.dp(16), Ui.dp(12));
         dragOverlay.setAlpha(0.95f);
         ViewGroup decor = (ViewGroup) getWindow().getDecorView();
@@ -746,36 +767,33 @@ public class Detail extends Activity {
         public View getView(int position, View convert, ViewGroup parent) {
             Row r = rows.get(position);
             if (r.type == Row.TYPE_HEADER) {
-                TextView t = Ui.text(Detail.this, r.label, 13, Ui.DIM);
-                t.setPadding(Ui.dp(6), Ui.dp(16), Ui.dp(6), Ui.dp(6));
+                TextView t = Ui.bold(Detail.this, r.label, 12.5f, Ui.ACCENT_LIGHT);
+                t.setPadding(Ui.dp(10), Ui.dp(14), Ui.dp(10), Ui.dp(4));
                 return t;
             }
             LinearLayout row = new LinearLayout(Detail.this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setBackground(Ui.round(Ui.CARD, 14));
-            row.setPadding(Ui.dp(10), Ui.dp(9), Ui.dp(8), Ui.dp(9));
+            row.setPadding(Ui.dp(10), Ui.dp(10), Ui.dp(6), Ui.dp(10));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.topMargin = Ui.dp(4);
-            lp.bottomMargin = Ui.dp(4);
             row.setLayoutParams(lp);
 
             final Song s = r.song;
             ImageView cover = new ImageView(Detail.this);
             cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            cover.setBackground(Ui.round(Ui.CARD2, 10));
+            cover.setBackground(Ui.glassSoft(16));
             Art.loadInto(cover, s.file, 160, R.drawable.ic_music);
-            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(Ui.dp(52), Ui.dp(52));
-            cp.rightMargin = Ui.dp(11);
+            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(Ui.dp(54), Ui.dp(54));
+            cp.rightMargin = Ui.dp(12);
             row.addView(cover, cp);
 
             LinearLayout mid = new LinearLayout(Detail.this);
             mid.setOrientation(LinearLayout.VERTICAL);
-            TextView name = Ui.text(Detail.this, s.displayTitle(), 17, Ui.TEXT);
+            TextView name = Ui.bold(Detail.this, s.displayTitle(), 16.5f, Ui.TEXT);
             name.setSingleLine(true);
             name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            TextView sub = Ui.text(Detail.this, s.displayArtist() + " · " + s.durationText(), 13, Ui.DIM);
+            TextView sub = Ui.text(Detail.this, s.displayArtist() + " · " + s.durationText(), 12.5f, Ui.DIM);
             sub.setPadding(0, Ui.dp(3), 0, 0);
             mid.addView(name);
             mid.addView(sub);
@@ -783,11 +801,15 @@ public class Detail extends Activity {
                     ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
             if (managing) {
+                boolean on = selected.contains(s);
                 FrameLayout mark = new FrameLayout(Detail.this);
-                mark.setBackground(Ui.roundStroke(
-                        selected.contains(s) ? Ui.ACCENT : 0x00000000, 12,
-                        selected.contains(s) ? Ui.ACCENT : Ui.LINE, 1));
-                LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(Ui.dp(22), Ui.dp(22));
+                mark.setBackground(on ? Ui.glassAccent(12) : Ui.glassOutline(12));
+                if (on) {
+                    ImageView tick = Ui.icon(Detail.this, R.drawable.ic_check, 15, Ui.ON_ACCENT);
+                    mark.addView(tick, new FrameLayout.LayoutParams(
+                            Ui.dp(15), Ui.dp(15), Gravity.CENTER));
+                }
+                LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(Ui.dp(24), Ui.dp(24));
                 mp.rightMargin = Ui.dp(6);
                 row.addView(mark, mp);
             } else {
@@ -821,7 +843,13 @@ public class Detail extends Activity {
     }
 
     @Override
+    public void onBackPressed() {
+        Nav.back(this);
+    }
+
+    @Override
     protected void onDestroy() {
+        Nav.removeOwner(this);
         lib.removeWatcher(liveWatcher);
         super.onDestroy();
     }

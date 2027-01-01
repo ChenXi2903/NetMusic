@@ -279,16 +279,23 @@ public class PlayService extends Service {
             NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm != null && nm.getNotificationChannel(CHANNEL) == null) {
                 NotificationChannel ch = new NotificationChannel(CHANNEL, "播放控制",
-                        NotificationManager.IMPORTANCE_LOW);
+                        NotificationManager.IMPORTANCE_HIGH);
+                ch.setDescription("系统媒体会话驱动的播放状态与传输控制");
                 ch.setShowBadge(false);
+                ch.setSound(null, null);
+                ch.enableVibration(false);
+                ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
                 nm.createNotificationChannel(ch);
             }
         }
     }
 
     private PendingIntent openIntent() {
+        // SINGLE_TOP without CLEAR_TOP: the player opens as a navigation layer on top of whatever
+        // page is showing, so back returns there instead of destroying the saved page states.
         Intent open = new Intent(this, Main.class);
-        open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        open.putExtra("tab", Main.TAB_PLAY);
         return PendingIntent.getActivity(this, 0, open, pendingFlags());
     }
 
@@ -306,6 +313,8 @@ public class PlayService extends Service {
         b.setContentTitle(title)
                 .setContentText(sub)
                 .setSmallIcon(R.drawable.ic_music)
+                .setColor(Ui.ACCENT)
+                .setCategory(Notification.CATEGORY_TRANSPORT)
                 .setContentIntent(openIntent())
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setOngoing(playing)
